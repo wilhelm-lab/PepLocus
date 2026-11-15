@@ -5,6 +5,8 @@ import csv
 import json
 from pathlib import Path
 import sqlite3
+import os
+import tempfile
 
 from .sequence import canonical, join_blocks, translate
 from .digestion import CONTEXT_FIELDS
@@ -23,7 +25,16 @@ def status(count):
 class HitStore:
     def __init__(self,path,peptides,il_equivalent=True,*,rescue=False):
         self.peptides=peptides;self.il_equivalent=il_equivalent;self.rescue=rescue
-        self.connection=sqlite3.connect(path)
+        # Random SQLite I/O on a network output filesystem can stall or fail.
+        # This private database is never a public output or a resume contract.
+        scratch_root=os.environ.get("SLURM_TMPDIR") or tempfile.gettempdir()
+        Path(scratch_root).mkdir(parents=True,exist_ok=True)
+        self._scratch=tempfile.TemporaryDirectory(prefix="peplocus-sqlite-",dir=scratch_root)
+        try:
+            self.connection=sqlite3.connect(str(Path(self._scratch.name)/Path(path).name))
+        except Exception:
+            self._scratch.cleanup()
+            raise
         # Private, disposable scratch database: one writer, no resume contract.
         # A single transaction avoids repeatedly journaling/re-writing random
         # peptide-keyed pages on shared filesystems. Verified files are staged
@@ -72,7 +83,7 @@ class HitStore:
         target.mkdir(exist_ok=True)
         limited=limited or set();counts,tryptic_counts=self.counts()
         base=['mapping_loci','contiguous_loci','spliced_loci']
-        base+=['substitution_loci','insertion_loci','deletion_loci'] if self.rescue else ['exact_loci','il_equivalent_loci']
+        base+=['substitution_loci','insertion_loci','deletion_loci','adjacent_transposition_loci'] if self.rescue else ['exact_loci','il_equivalent_loci']
         stats=Counter({k:0 for k in base});tryptic_stats=Counter({k:0 for k in base})
         with ExitStack() as stack:
             all_bed=stack.enter_context((target/'all_mappings.bed').open('w'))
@@ -91,13 +102,15 @@ class HitStore:
                     observed=translate(join_blocks(reference,ch,st,blocks),table)
                     if self.rescue:
                         from .rescue import one_edit
-                        expected=one_edit(peptide,observed,self.il_equivalent)
+                        from .swap import adjacent_transposition
+                        align=adjacent_transposition if edit["edit_type"]=="adjacent_transposition" else one_edit
+                        expected=align(peptide,observed,self.il_equivalent)
                         valid=expected is not None and all(expected[k]==edit[k] for k in EDIT_FIELDS)
                     else:valid=canonical(observed,self.il_equivalent)==canonical(peptide,self.il_equivalent)
                     if observed!=matched or not valid:raise RuntimeError(f'coordinate/alignment verification failed for {peptide} at {ch}:{blocks}:{st}')
                 left,right=blocks[0][0],blocks[-1][1]
                 kind='spliced' if len(blocks)>1 else 'contiguous'
-                match='one_edit' if self.rescue else 'exact' if peptide==matched else 'il_equivalent'
+                match=('adjacent_transposition' if edit['edit_type']=='adjacent_transposition' else 'one_edit') if self.rescue else 'exact' if peptide==matched else 'il_equivalent'
                 color='190,125,25' if self.rescue else '210,100,35' if kind=='spliced' else '45,110,180'
                 bed=[ch,left,right,peptide,1000 if counts[pid]==1 else 0,st,left,right,color,len(blocks),
                      ','.join(str(b-a) for a,b in blocks),','.join(str(a-left) for a,b in blocks)]
@@ -142,4 +155,6 @@ class HitStore:
                 # This is the exact-unmapped set; approximate candidates are explicitly labeled.
                 if not n:missing.writerow(row)
 
-    def close(self):self.connection.close()
+    def close(self):
+        try:self.connection.close()
+        finally:self._scratch.cleanup()

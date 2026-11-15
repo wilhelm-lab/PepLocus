@@ -16,6 +16,7 @@ from .annotation import read_annotation
 from .output import EDIT_FIELDS
 from .pipeline import map_peptides
 from .rescue import one_edit
+from .swap import adjacent_transposition
 from .sequence import canonical, join_blocks, translate
 
 
@@ -115,10 +116,11 @@ def run_verify(args):
                 if "start" in row and (int(row["start"])!=blocks[0][0] or int(row["end"])!=blocks[-1][1]):
                     raise ValueError("mapping start/end disagree with blocks")
                 observed = translate(join_blocks(fasta, row["chrom"], row["strand"], blocks), args.genetic_code)
-                if row.get("match_type") == "one_edit":
-                    edit = one_edit(row["peptide"], observed, args.il_equivalent)
+                if row.get("match_type") in {"one_edit","adjacent_transposition"}:
+                    align=adjacent_transposition if row["match_type"]=="adjacent_transposition" else one_edit
+                    edit = align(row["peptide"], observed, args.il_equivalent)
                     valid = (observed == row["matched_sequence"] and edit is not None
-                             and row.get("edit_distance") == "1"
+                             and row.get("edit_distance") == str(2 if row["match_type"]=="adjacent_transposition" else 1)
                              and all(str(edit[key]) == row.get(key) for key in
                                      EDIT_FIELDS))
                 else:
@@ -151,8 +153,9 @@ def parser(command=None):
     mapping.add_argument("--min-length", type=positive, default=1, help="minimum peptide length; short matches can be highly ambiguous")
     mapping.add_argument("--il-equivalent", action="store_true", default=True, help=argparse.SUPPRESS)
     mapping.add_argument("--genetic-code", type=positive, default=1, help="NCBI translation table; applies to every contig (default: 1)")
-    mapping.add_argument("--rescue-one-edit", action="store_true", help="rescue exact-unmapped peptides with one amino-acid edit")
-    mapping.add_argument("--min-rescue-length", dest="rescue_min_length", metavar="MIN_LENGTH", type=positive, default=9, help="minimum query length for one-edit rescue (default: 9)")
+    mapping.add_argument("--one-edit", "--rescue-one-edit", dest="rescue_one_edit", action="store_true", help="rescue exact-unmapped peptides with one amino-acid edit")
+    mapping.add_argument("--swap", action="store_true", help="rescue exact-unmapped peptides with one adjacent amino-acid swap")
+    mapping.add_argument("--min-rescue-length", dest="rescue_min_length", metavar="MIN_LENGTH", type=positive, default=9, help="minimum query length for either rescue method (default: 9)")
     mapping.add_argument("--igv-display-bed", action="store_true", help="also write a display-only BED with reversed negative-strand labels and GAPMS-style colors")
     mapping.add_argument("--no-verify", action="store_true", help="skip final extraction/translation verification (enabled by default)")
     junction_options(mapping)
@@ -165,7 +168,7 @@ def parser(command=None):
     mapping.add_argument("--max-seed-hits", type=nonnegative, default=2000, help="discovery seed-hit cap per contig/strand; 0 means unlimited")
     mapping.add_argument("--max-novel-pairs", type=nonnegative, default=10000, help="discovery candidate-junction cap per peptide/contig/strand; 0 means unlimited")
     common={"help","version","help_advanced","genome","peptides","out","gtf","bam","threads",
-            "rescue_min_length","rescue_one_edit","discover_junctions"}
+            "rescue_min_length","rescue_one_edit","swap","discover_junctions"}
     mapping._advanced_actions=[action for action in mapping._actions if action.dest not in common]
     advanced=mapping.add_argument_group("Advanced controls")
     for action in mapping._advanced_actions:
@@ -207,6 +210,8 @@ def validate_arguments(args):
     code=CodonTable.unambiguous_dna_by_id[getattr(args,"genetic_code",1)]
     if set(code.stop_codons) & set(code.forward_table):
         raise ValueError("context-dependent stop codons are unsupported for --genetic-code; choose a table with unambiguous stop semantics")
+    if getattr(args,"swap",False) and args.rescue_min_length < 3:
+        raise ValueError("--swap requires --min-rescue-length of at least 3")
     if getattr(args,"rescue_min_length",2) < 2:
         raise ValueError("--min-rescue-length must be at least 2")
 

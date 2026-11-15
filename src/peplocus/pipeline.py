@@ -171,7 +171,7 @@ def _map_peptides(args):
                     stages["novel_discovery"] = dict(novel_stats)
                     timings["novel_discovery_seconds"] = round(time.monotonic()-stage_start, 3)
                 rescue_rows={}
-                if args.rescue_one_edit:
+                if args.rescue_one_edit or args.swap:
                     from .rescue_pipeline import run_rescue
                     mapped_ids = store.mapped()
                     rescue_summary = run_rescue(
@@ -181,9 +181,10 @@ def _map_peptides(args):
                         threads=args.threads, chunk_size=args.chunk_size, table=args.genetic_code,
                         il_equivalent=args.il_equivalent, max_junctions=args.max_junctions,
                         max_paths=args.max_paths_per_junction, verify=not args.no_verify,
-                        igv_display=args.igv_display_bed)
-                    stages["one_edit_rescue"] = rescue_summary
-                    timings["one_edit_rescue_seconds"] = rescue_summary["elapsed_seconds"]
+                        igv_display=args.igv_display_bed, one_edit=args.rescue_one_edit, swap=args.swap)
+                    stage="approximate_rescue" if args.swap else "one_edit_rescue"
+                    stages[stage] = rescue_summary
+                    timings[stage+"_seconds"] = rescue_summary["elapsed_seconds"]
                     if not rescue_summary["results"]["rescued_peptides"]:
                         shutil.rmtree(work/"rescue")
                     with (work/"rescue_peptides.tsv").open() as handle:
@@ -236,7 +237,7 @@ def _map_peptides(args):
         finally:
             if store is not None:
                 store.close()
-    rescued=stages.get("one_edit_rescue",{}).get("results",{}).get("rescued_peptides",0)
-    LOG.info("Finished: %s/%s peptides have exact locations (%s tryptic); %s additional peptides have one-edit candidates; %.1f s",
+    rescued=stages.get("approximate_rescue",stages.get("one_edit_rescue",{})).get("results",{}).get("rescued_peptides",0)
+    LOG.info("Finished: %s/%s peptides have exact locations (%s tryptic); %s additional peptides have rescue candidates; %.1f s",
              output_stats["mapped_peptides"],len(peptides),tryptic_output_stats["mapped_peptides"],rescued,summary["elapsed_seconds"])
     return summary

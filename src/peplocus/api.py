@@ -9,6 +9,9 @@ def map_peptides(assembly=None, peptides=None, out=None, *, threads=8, **options
     rescue_one_edit=True, min_rescue_length=9, chunk_size=2000000.
     Invalid options raise ValueError. Inputs are paths, never modified in place.
     """
+    if "one_edit" in options:
+        if "rescue_one_edit" in options:raise ValueError("use one_edit or rescue_one_edit, not both")
+        options["rescue_one_edit"]=options.pop("one_edit")
     if "genome" in options:
         if assembly is not None:
             raise ValueError("use assembly only; genome is a legacy alias")

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "peplocus"
-version = "0.5.6"
-description = "Fast peptide-to-genome mapping with splice-junction support and one-edit rescue"
+version = "0.6.0"
+description = "Fast peptide-to-genome mapping with splice-junction support and optional one-edit/adjacent-swap rescue"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"

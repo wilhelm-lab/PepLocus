@@ -83,6 +83,14 @@ def make_rescue_automaton(peptides, peptide_ids, il_equivalent=True):
 
 def protein_candidates(protein, automaton, peptides, il_equivalent=True, stats=None):
     """Yield (query_id, target_start_aa, matched_sequence, edit_details)."""
+    from .swap import RescueAutomata, swap_candidates
+    if isinstance(automaton, RescueAutomata):
+        stats = stats if stats is not None else Counter()
+        if automaton.one_edit is not None:
+            yield from protein_candidates(protein, automaton.one_edit, peptides, il_equivalent, stats)
+        if automaton.swap is not None:
+            yield from swap_candidates(protein, automaton.swap, peptides, il_equivalent, stats)
+        return
     if automaton is None:
         return
     stats = stats if stats is not None else Counter()
