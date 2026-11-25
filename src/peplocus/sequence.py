@@ -1,4 +1,5 @@
 """Vectorized, ambiguity-aware six-frame translation and coordinate projection."""
+
 from functools import lru_cache
 from itertools import product
 
@@ -6,7 +7,9 @@ import numpy as np
 from Bio.Seq import translate as bio_translate
 
 ALPHABET = "ACGTRYSWKMBDHVNN"
-COMPLEMENT = bytes.maketrans(b"ACGTRYSWKMBDHVNUacgtryswkmbdhvnu", b"TGCAYRSWMKVHDBNAtgcayrswmkvhdbna")
+COMPLEMENT = bytes.maketrans(
+    b"ACGTRYSWKMBDHVNUacgtryswkmbdhvnu", b"TGCAYRSWMKVHDBNAtgcayrswmkvhdbna"
+)
 ENCODE = np.full(256, 15, dtype=np.uint16)
 for _i, _base in enumerate(ALPHABET[:15]):
     ENCODE[ord(_base)] = ENCODE[ord(_base.lower())] = _i

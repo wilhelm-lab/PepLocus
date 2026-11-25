@@ -1,8 +1,10 @@
 """Optional bounded, annotation-free discovery of single-intron peptide mappings."""
+
 from array import array
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 import logging
+import time
 
 import ahocorasick
 
@@ -13,7 +15,24 @@ from .digestion import genomic_context
 LOG = logging.getLogger("peplocus")
 
 
-def discover(fasta, lengths, peptides, peptide_ids, table=1, il_equivalent=True, anchor=4, min_intron=20, max_intron=500000, max_seed_hits=2000, max_pairs=10000, chunk_size=2000000, stats=None, limited=None, cache_mb=256):
+def discover(
+    fasta,
+    lengths,
+    peptides,
+    peptide_ids,
+    table=1,
+    il_equivalent=True,
+    anchor=4,
+    min_intron=20,
+    max_intron=10000,
+    max_seed_hits=2000,
+    max_pairs=10000,
+    chunk_size=2000000,
+    stats=None,
+    limited=None,
+    cache_mb=256,
+    min_length=11,
+):
     """Join exact terminal amino-acid seeds and test all nucleotide splice phases.
 
     Exhaustive only within the configured single-intron, canonical-motif, anchor,
@@ -21,7 +40,9 @@ def discover(fasta, lengths, peptides, peptide_ids, table=1, il_equivalent=True,
     """
     stats = stats if stats is not None else Counter()
     limited = limited if limited is not None else set()
-    targets = [pid for pid in peptide_ids if len(peptides[pid]) >= 2 * anchor]
+    targets = [
+        pid for pid in peptide_ids if len(peptides[pid]) >= max(2 * anchor, min_length)
+    ]
     stats["novel_eligible_peptides"] = len(targets)
     if not targets:
         return
@@ -37,48 +58,91 @@ def discover(fasta, lengths, peptides, peptide_ids, table=1, il_equivalent=True,
     for word, sid in seeds.items():
         automaton.add_word(word, sid)
     automaton.make_automaton()
+    report = time.monotonic()
     for chrom, length in lengths.items():
-        LOG.info("Novel discovery: collecting seed positions on %s (%s bp)", chrom, length)
+        LOG.info(
+            "Novel discovery: collecting seed positions on %s (%s bp)", chrom, length
+        )
         # Small random faidx reads are expensive on shared filesystems. Cache
         # a contig only when the forward/reverse/transient copies fit the budget;
         # larger chromosomes retain indexed on-demand access.
-        cached_forward = fasta.fetch(chrom).upper() if length * 3 <= cache_mb * 1024 * 1024 else None
+        cached_forward = (
+            fasta.fetch(chrom).upper() if length * 3 <= cache_mb * 1024 * 1024 else None
+        )
         if cached_forward is not None:
             stats["novel_contigs_cached"] += 1
         positions = defaultdict(lambda: array("Q"))
         capped = set()
         overlap = 3 * anchor - 1
         for start in range(0, length, chunk_size):
+            if time.monotonic() - report > 20:
+                LOG.info("Discovery seed scan: %s %s/%s bases", chrom, start, length)
+                report = time.monotonic()
             core_end = min(length, start + chunk_size)
             end = min(length, core_end + overlap)
-            forward = cached_forward[start:end] if cached_forward is not None else fasta.fetch(chrom, start, end).upper()
+            forward = (
+                cached_forward[start:end]
+                if cached_forward is not None
+                else fasta.fetch(chrom, start, end).upper()
+            )
             for strand, dna in (("+", forward), ("-", reverse_complement(forward))):
                 for frame in range(3):
                     protein = canonical(translate(dna[frame:], table), il_equivalent)
                     for last, sid in automaton.iter(protein):
                         local = frame + 3 * (last - anchor + 1)
-                        genomic = start + local if strand == "+" else end - local - 3 * anchor
+                        genomic = (
+                            start + local if strand == "+" else end - local - 3 * anchor
+                        )
                         if not start <= genomic < core_end:
                             continue
                         key = (strand, sid)
                         if max_seed_hits and len(positions[key]) >= max_seed_hits:
                             capped.add(key)
                             continue
-                        position = genomic if strand == "+" else length - genomic - 3 * anchor
+                        position = (
+                            genomic if strand == "+" else length - genomic - 3 * anchor
+                        )
                         positions[key].append(position)
         stats["novel_seed_keys_capped"] += len(capped)
-        LOG.info("Novel discovery: %s retained seed positions on %s; %s capped keys", sum(map(len, positions.values())), chrom, len(capped))
+        LOG.info(
+            "Novel discovery: %s retained seed positions on %s; %s capped keys",
+            sum(map(len, positions.values())),
+            chrom,
+            len(capped),
+        )
         for key, values in positions.items():
             positions[key] = array("Q", sorted(values))
         for strand in ("+", "-"):
-            oriented = cached_forward if strand == "+" else reverse_complement(cached_forward) if cached_forward is not None else None
+            oriented = (
+                cached_forward
+                if strand == "+"
+                else (
+                    reverse_complement(cached_forward)
+                    if cached_forward is not None
+                    else None
+                )
+            )
+
             def fetch(a, b):
                 if oriented is not None:
                     return oriented[a:b]
                 if strand == "+":
                     return fasta.fetch(chrom, a, b).upper()
-                return reverse_complement(fasta.fetch(chrom, length - b, length - a).upper())
-            for pid in targets:
+                return reverse_complement(
+                    fasta.fetch(chrom, length - b, length - a).upper()
+                )
+
+            for query_number, pid in enumerate(targets, 1):
+                if time.monotonic() - report > 20:
+                    LOG.info(
+                        "Discovery candidates: %s %s strand; query %s/%s; %s pairs tested",
+                        chrom,
+                        strand,
+                        query_number,
+                        len(targets),
+                        stats["novel_anchor_pairs_tested"],
+                    )
+                    report = time.monotonic()
                 left_seed, right_seed = terminal[pid]
                 if (strand, left_seed) in capped or (strand, right_seed) in capped:
                     limited.add(pid)
@@ -108,7 +172,7 @@ def discover(fasta, lengths, peptides, peptide_ids, table=1, il_equivalent=True,
                     minimum_cut = max(3 * anchor, 3 * (len(peptide) - shared) - 2)
                     accepted = False
                     for cut in range(minimum_cut, nt_length - 3 * anchor + 1):
-                        acceptor = window[cut-2:cut]
+                        acceptor = window[cut - 2 : cut]
                         if acceptor in {"AG", "AC"}:
                             right_groups[(cut, acceptor)].append(end)
                             accepted = True
@@ -129,7 +193,7 @@ def discover(fasta, lengths, peptides, peptide_ids, table=1, il_equivalent=True,
                         shared += 1
                     maximum_cut = min(nt_length - 3 * anchor, 3 * shared + 2)
                     for cut in range(3 * anchor, maximum_cut + 1):
-                        donor_motif = left_window[cut:cut+2]
+                        donor_motif = left_window[cut : cut + 2]
                         if donor_motif not in {"GT", "GC", "AT"}:
                             continue
                         acceptor_motif = "AC" if donor_motif == "AT" else "AG"
@@ -148,18 +212,35 @@ def discover(fasta, lengths, peptides, peptide_ids, table=1, il_equivalent=True,
                             donor = start + cut
                             acceptor = end - (nt_length - cut)
                             right_window = right_windows[end]
-                            matched = translate(left_window[:cut] + right_window[cut:], table)
+                            matched = translate(
+                                left_window[:cut] + right_window[cut:], table
+                            )
                             if canonical(matched, il_equivalent) != expected:
                                 continue
                             if strand == "+":
                                 blocks = ((start, donor), (acceptor, end))
                             else:
-                                blocks = ((length - end, length - acceptor), (length - donor, length - start))
-                            context = genomic_context(fasta,chrom,strand,blocks,matched,table)
+                                blocks = (
+                                    (length - end, length - acceptor),
+                                    (length - donor, length - start),
+                                )
+                            context = genomic_context(
+                                fasta, chrom, strand, blocks, matched, table
+                            )
                             context["context_evidence"] = "novel"
                             m = donor_motif + "-" + acceptor_motif
                             stats["novel_hits_before_deduplication"] += 1
-                            yield (pid, chrom, strand, blocks, matched, "novel", 0, m, context)
+                            yield (
+                                pid,
+                                chrom,
+                                strand,
+                                blocks,
+                                matched,
+                                "novel",
+                                0,
+                                m,
+                                context,
+                            )
                         if exhausted:
                             break
                     if exhausted:

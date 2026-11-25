@@ -30,9 +30,11 @@ Optional searches:
 
 - `--one-edit`: rescue exact-unmapped peptides with one substitution, insertion or deletion.
 - `--swap`: rescue exact-unmapped peptides with one adjacent amino-acid swap.
-- `--discover-junctions`: search for bounded canonical splice junctions without supplied evidence.
+- `--discover-junctions`: search for canonical splice junctions using the selected workers; default minimum **11 aa**, maximum intron **10 kb**. Short queries can still produce chance matches.
 
 `--one-edit` and `--swap` work separately or together. Both use a **9-aa minimum** by default (`--min-rescue-length`).
+
+Use `--enzyme trypsin/p` to allow K/R cleavage before proline (for matching FragPipe digestion settings), or `--enzyme none` for unrestricted peptides such as Casanovo predictions. The default `trypsin` excludes cleavage before proline. Enzyme choice changes the compatible subset, not the all-mappings track.
 
 ## Outputs
 
@@ -43,6 +45,10 @@ Optional searches:
 
 Rescue candidates are sequence-compatible possibilities, not confirmed variants. Splice mapping depends on the available evidence and search limits.
 
+Ambiguity counts refer to overlapping genomic regions; all distinct block-chain placements remain available. Unsupported trans-spliced annotation transcripts are skipped with a warning. See [mapping conventions](docs/mapping_conventions.md).
+
 For more options, run `peplocus -h`.
+
+Tests: `pip install ".[test]"`, then `python -m pytest -q tests` from a repository checkout.
 
 [Report an issue](https://github.com/qussai96/PepLocus/issues) · [MIT license](LICENSE)

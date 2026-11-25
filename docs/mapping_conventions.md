@@ -1,0 +1,35 @@
+# Mapping conventions in PepLocus 0.7.0
+
+## Annotation validation
+
+GTF/GFF exon and CDS relationships are read and checked before the contiguous scan. A transcript spanning multiple contigs or strands is unsupported: the whole transcript is skipped, with its ID in a warning and a count in `summary.json`. This includes trans-spliced organellar models; the assembly itself is still searched in all six frames. Other malformed annotation records still produce an early error. A skipped transcript does not provide ordinary splice paths.
+
+## Regions and placements
+
+A placement is a distinct genomic block chain for a query, contig and strand. A region is a connected component of placements sharing covered bases on the same contig and strand. Connection is transitive; it does not assert that the placements are the same transcript or gene. Merely touching bases and overlap with an intron's bounding span do not connect placements.
+
+`loci`, `tryptic_loci`, `loci_for_peptide`, their rescue counterparts, uniqueness/status and BED scores now use regions. All block chains remain in BED/TSV outputs. `placements` and `tryptic_placements` in the peptide table, and `placements_for_peptide` and `tryptic_placements_for_peptide` in the mapping table, preserve raw placement multiplicities. Summary `mapping_loci` remains the number of exported block-chain records for compatibility; `mapping_regions` reports region counts. The all-placement and enzyme-compatible graphs are constructed separately, so an excluded placement cannot bridge compatible regions. This is a reporting change: old and new ambiguity percentages are not directly interchangeable.
+
+Terminal query insertions are omitted when extending that same translated target by one residue yields a valid one-substitution explanation. This does not remove internal insertions, invent sequence beyond contig/path boundaries, or suppress a terminal insertion without such a substitution. The retained substitution reports its own full genomic coordinates and cleavage context. One-edit alignment verification itself remains ordinary Levenshtein distance one.
+
+## Digestion
+
+- `--enzyme trypsin` (default): K/R cleavage, excluding a following proline.
+- `--enzyme trypsin/p`: K/R cleavage including before proline. Choose this when it matches the search engine's configured digestion; inspect the actual configuration rather than inferring it solely from the software name.
+- `--enzyme none`: no enzyme restriction, appropriate when no digestion constraint is assumed for de novo peptides. The compatible track then contains every placement.
+
+The all-mappings track is unaffected. Query and reference flanks remain explicit, missed cleavages are not capped, and possible methionine-based start/processing and translated-stop contexts are retained. With `none`, terminal context labels still describe the underlying sequence; compatibility is unrestricted. The historical `tryptic_*` filenames and columns remain stable for downstream consumers and refer to the selected rule's subset.
+
+## Discovery
+
+Discovery defaults to queries of at least 11 aa and introns of at most 10,000 bp. These bounds can be changed with advanced `--discovery-min-length` and `--discovery-max-intron`. They do not restrict exact contiguous matching, rescue length (default 9 aa), or annotation/BAM-supported splice paths. `--max-intron` continues to control BAM junction extraction, default 500,000 bp.
+
+Discovery uses up to `--threads` worker processes (default 8), with progress messages at roughly 20-second intervals while tasks run. Query partitions preserve whole-contig seed-hit and pair-cap semantics, avoiding the false completeness of resetting caps in chromosome windows. Each worker searches a separate query subset; it rereads/translates target sequence, so speedup is not guaranteed to be linear and memory/cache budgets are per worker. Worker results spool to temporary disk rather than accumulating all hits in parent memory. Any cap-limited query remains labelled. Eleven residues and canonical motifs do not establish a false-discovery rate; candidate sequence compatibility requires independent evidence.
+
+## RNA-seq strand tags
+
+`XS` is treated as genomic transcript strand. Minimap2 `ts` is relative to query orientation and is flipped when SAM flag 0x10 is set; valid `XS` takes priority if both are present. Untagged junctions retain motif-based resolution. Minimap2's own [junction writer](https://github.com/lh3/minimap2/blob/master/format.c) converts transcript strand with the alignment reverse flag (`trans_strand == 2` XOR `rev`); its tag writer emits `ts` directly from `trans_strand`. Regression tests cover both signs, both alignment orientations and XS precedence.
+
+## Peptide notation
+
+The parser accepts the 20 standard amino acids, removes balanced `[]`/`()` modification annotations, signed numeric mass shifts such as `M+15.995`, and ProForma-style terminal brackets/separators such as `[Acetyl]-PEPTIDE`. Supported forms normalize before duplicate collapse. This is not a complete ProForma parser: unsupported ambiguity, cross-link, charge and localization syntax is rejected rather than guessed. Ambiguous lowercase `n[...]`/`c[...]` exporter markup still requires an unmodified sequence column. Original modification strings and FASTA labels are not retained as query identifiers.

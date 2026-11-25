@@ -1,4 +1,5 @@
 """Complete adjacent-transposition rescue with a mixed full-variant/gapped index."""
+
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -24,11 +25,17 @@ def adjacent_transposition(query, target, il_equivalent=True):
         return None
     tail = len(q) - position - 2
     cigar = (f"{position}=" if position else "") + "2X" + (f"{tail}=" if tail else "")
-    return dict(edit_distance=2, edit_type="adjacent_transposition",
-                edit_query_position=position + 1, query_aa=query[position:position+2],
-                reference_aa=target[position:position+2], alignment_cigar=cigar,
-                edit_position_min=position + 1, edit_position_max=position + 1,
-                edit_position_ambiguous=False)
+    return dict(
+        edit_distance=2,
+        edit_type="adjacent_transposition",
+        edit_query_position=position + 1,
+        query_aa=query[position : position + 2],
+        reference_aa=target[position : position + 2],
+        alignment_cigar=cigar,
+        edit_position_min=position + 1,
+        edit_position_max=position + 1,
+        edit_position_ambiguous=False,
+    )
 
 
 def make_swap_automaton(peptides, peptide_ids, il_equivalent=True):
@@ -36,20 +43,22 @@ def make_swap_automaton(peptides, peptide_ids, il_equivalent=True):
     for pid in peptide_ids:
         query = canonical(peptides[pid], il_equivalent)
         if len(query) < 3:
-            raise ValueError("swap rescue requires peptides of at least three amino acids")
+            raise ValueError(
+                "swap rescue requires peptides of at least three amino acids"
+            )
         if len(set(query)) == 1:
             continue  # No nontrivial adjacent transposition exists.
         if len(query) < VARIANT_CUTOFF:
             for i in range(len(query) - 1):
                 if query[i] != query[i + 1]:
-                    variant = query[:i] + query[i + 1] + query[i] + query[i + 2:]
+                    variant = query[:i] + query[i + 1] + query[i] + query[i + 2 :]
                     grouped[variant].add((pid, 0, "full"))
         else:
             # One unused residue separates the anchors: an adjacent pair cannot
             # intersect both. Keep fixed offsets because swaps preserve length.
             middle = (len(query) - 1) // 2
             grouped[query[:middle]].add((pid, 0, "seed"))
-            grouped[query[middle + 1:]].add((pid, middle + 1, "seed"))
+            grouped[query[middle + 1 :]].add((pid, middle + 1, "seed"))
     if not grouped:
         return None
     automaton = ahocorasick.Automaton()
@@ -61,6 +70,7 @@ def make_swap_automaton(peptides, peptide_ids, il_equivalent=True):
 
 def swap_candidates(protein, automaton, peptides, il_equivalent=True, stats=None):
     from collections import Counter
+
     if automaton is None:
         return
     stats = Counter() if stats is None else stats
@@ -76,7 +86,7 @@ def swap_candidates(protein, automaton, peptides, il_equivalent=True, stats=None
             seen.add((pid, start))
             stats["swap_candidate_alignments"] += 1
             stats["candidate_alignments"] += 1
-            target = protein[start:start + size]
+            target = protein[start : start + size]
             details = adjacent_transposition(peptides[pid], target, il_equivalent)
             if details is not None:
                 stats["swap_verified_alignments"] += 1
@@ -86,6 +96,7 @@ def swap_candidates(protein, automaton, peptides, il_equivalent=True, stats=None
 @dataclass
 class RescueAutomata:
     """Both operations share target translation, path traversal and output store."""
+
     one_edit: object = None
     swap: object = None
 

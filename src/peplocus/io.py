@@ -1,4 +1,5 @@
 """Validated peptide inputs and read-only indexed assembly access."""
+
 import csv
 import gzip
 import hashlib
@@ -10,7 +11,16 @@ from pathlib import Path
 import pysam
 
 AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
-HEADERS = {"sequence", "peptide", "peptides", "peptide_sequence", "peptide sequence", "stripped.sequence", "stripped_sequence", "modified sequence"}
+HEADERS = {
+    "sequence",
+    "peptide",
+    "peptides",
+    "peptide_sequence",
+    "peptide sequence",
+    "stripped.sequence",
+    "stripped_sequence",
+    "modified sequence",
+}
 
 
 def normalize_peptide(text):
@@ -19,21 +29,34 @@ def normalize_peptide(text):
         text = text[2:-2]
     # Lowercase terminal markers are not amino-acid residues. Their meanings
     # differ between exporters; never silently turn n[...] into an extra N.
-    if re.match(r"^_?n[\[(]",text) or re.search(r"c\[[^\]]*\]_?$",text):
-        raise ValueError("terminal n[...] / c[...] markup is ambiguous; supply the unmodified peptide sequence")
+    if re.match(r"^_?n[\[(]", text) or re.search(r"c\[[^\]]*\]_?$", text):
+        raise ValueError(
+            "terminal n[...] / c[...] markup is ambiguous; supply the unmodified peptide sequence"
+        )
     if any(char in text for char in "[]()"):
-        stack=[];sequence=[];closing={"]":"[", ")":"("}
+        stack = []
+        sequence = []
+        closing = {"]": "[", ")": "("}
         for char in text:
-            if char in "[(":stack.append(char)
+            if char in "[(":
+                stack.append(char)
             elif char in "])":
-                if not stack or stack.pop()!=closing[char]:
+                if not stack or stack.pop() != closing[char]:
                     raise ValueError("unbalanced peptide modification annotation")
-            elif not stack:sequence.append(char)
-        if stack:raise ValueError("unbalanced peptide modification annotation")
-        text="".join(sequence)
-    text = text.strip("_").upper()
+            elif not stack:
+                sequence.append(char)
+        if stack:
+            raise ValueError("unbalanced peptide modification annotation")
+        text = "".join(sequence)
+    # Standard ProForma terminal separators are not peptide residues.
+    text = text.strip("_")
+    # Casanovo signed residue/terminal mass shifts; unknown syntax still fails.
+    text = re.sub(r"[+-](?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", "", text)
+    text = text.strip("-").upper()
     if not text or set(text) - AMINO_ACIDS:
-        raise ValueError(f"invalid peptide sequence {text!r}; expected the 20 standard amino acids (modifications in [] or () are accepted)")
+        raise ValueError(
+            f"invalid peptide sequence {text!r}; expected the 20 standard amino acids (modifications in [] or () are accepted)"
+        )
     return text
 
 
@@ -42,7 +65,11 @@ def read_peptides(path, column=None, min_length=1):
     path = Path(path)
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8-sig", newline="") as handle:
-        lines = [line for line in handle if line.strip() and not line.lstrip().startswith("#")]
+        lines = [
+            line
+            for line in handle
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
     if not lines:
         raise ValueError("peptide input is empty")
     values = []
@@ -59,22 +86,41 @@ def read_peptides(path, column=None, min_length=1):
             values.append("".join(sequence))
     else:
         delimiter = "\t" if "\t" in lines[0] else "," if "," in lines[0] else None
-        rows = list(csv.reader(lines, delimiter=delimiter)) if delimiter else [[line.strip()] for line in lines]
+        rows = (
+            list(csv.reader(lines, delimiter=delimiter))
+            if delimiter
+            else [[line.strip()] for line in lines]
+        )
         header = [c.strip().lower() for c in rows[0]]
         if column is not None:
             if column.lower() not in header:
-                raise ValueError(f"peptide column {column!r} is absent from {rows[0]!r}")
+                raise ValueError(
+                    f"peptide column {column!r} is absent from {rows[0]!r}"
+                )
             index = header.index(column.lower())
             rows = rows[1:]
-        elif any(c in HEADERS and (delimiter or not (rows[0][i].isupper() and set(rows[0][i]) <= AMINO_ACIDS)) for i, c in enumerate(header)):
+        elif any(
+            c in HEADERS
+            and (
+                delimiter
+                or not (rows[0][i].isupper() and set(rows[0][i]) <= AMINO_ACIDS)
+            )
+            for i, c in enumerate(header)
+        ):
             # An uppercase plain-list PEPTIDE/PEPTIDES is a real amino-acid
             # sequence, while lower/mixed-case labels denote a header.
             # Prefer unmodified sequence columns even when a modified column
             # appears first; explicit --peptide-column still takes precedence.
-            index = min((c == "modified sequence", i) for i,c in enumerate(header) if c in HEADERS)[1]
+            index = min(
+                (c == "modified sequence", i)
+                for i, c in enumerate(header)
+                if c in HEADERS
+            )[1]
             rows = rows[1:]
         elif delimiter:
-            raise ValueError("multi-column input requires a recognised peptide header or --peptide-column")
+            raise ValueError(
+                "multi-column input requires a recognised peptide header or --peptide-column"
+            )
         else:
             index = 0
         for number, row in enumerate(rows, 1):
@@ -94,7 +140,11 @@ def read_peptides(path, column=None, min_length=1):
         unique.setdefault(peptide, None)
     if not unique:
         raise ValueError("no peptides remain after length filtering")
-    return list(unique), {"input_records": len(values), "unique_peptides": len(unique), "below_min_length_records": skipped}
+    return list(unique), {
+        "input_records": len(values),
+        "unique_peptides": len(unique),
+        "below_min_length_records": skipped,
+    }
 
 
 def prepare_reference(genome, cache):
@@ -102,8 +152,14 @@ def prepare_reference(genome, cache):
     genome, cache = Path(genome).resolve(), Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
     stat = genome.stat()
-    signature = {"path": str(genome), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
-    token = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[:20]
+    signature = {
+        "path": str(genome),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+    }
+    token = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[
+        :20
+    ]
     if genome.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
         expanded = cache / f"{token}.fa"
         if not expanded.exists():
@@ -123,14 +179,18 @@ def prepare_reference(genome, cache):
                         raise ValueError("assembly contains an empty FASTA identifier")
                     name = fields[0]
                     if name in seen:
-                        raise ValueError(f"assembly has duplicate FASTA sequence identifier: {name.decode()}")
+                        raise ValueError(
+                            f"assembly has duplicate FASTA sequence identifier: {name.decode()}"
+                        )
                     seen.add(name)
         partial_index = index.with_suffix(".fai.partial")
         try:
             pysam.faidx("-o", str(partial_index), str(genome))
         except pysam.utils.SamtoolsError as error:
             partial_index.unlink(missing_ok=True)
-            raise ValueError("cannot index assembly FASTA: "+str(error).strip()) from error
+            raise ValueError(
+                "cannot index assembly FASTA: " + str(error).strip()
+            ) from error
         partial_index.replace(index)
     # Reject duplicate FASTA IDs: HTSlib otherwise silently selects one copy.
     names = [line.split("\t", 1)[0] for line in index.read_text().splitlines()]
