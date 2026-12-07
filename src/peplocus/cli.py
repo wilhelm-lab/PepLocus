@@ -298,7 +298,18 @@ def parser(command=None):
         "--rescue-one-edit",
         dest="rescue_one_edit",
         action="store_true",
-        help="rescue exact-unmapped peptides with one amino-acid edit",
+        default=True,
+        help=argparse.SUPPRESS,
+    )
+    mapping.add_argument(
+        "--sensitive",
+        action="store_true",
+        help="also search one-edit and adjacent-swap placements for exact-mapped peptides",
+    )
+    mapping.add_argument(
+        "--exact-only",
+        action="store_true",
+        help="disable both approximate searches (advanced)",
     )
     mapping.add_argument(
         "--enzyme",
@@ -309,7 +320,8 @@ def parser(command=None):
     mapping.add_argument(
         "--swap",
         action="store_true",
-        help="rescue exact-unmapped peptides with one adjacent amino-acid swap",
+        default=True,
+        help=argparse.SUPPRESS,
     )
     mapping.add_argument(
         "--min-rescue-length",
@@ -399,8 +411,7 @@ def parser(command=None):
         "bam",
         "threads",
         "rescue_min_length",
-        "rescue_one_edit",
-        "swap",
+        "sensitive",
         "enzyme",
         "discover_junctions",
     }
@@ -444,6 +455,8 @@ def utility_parser(command):
 
 
 def validate_arguments(args):
+    if getattr(args, "sensitive", False) and getattr(args, "exact_only", False):
+        raise ValueError("--sensitive cannot be combined with --exact-only")
     if args.command == "junctions" and not (args.bam or args.gtf):
         raise ValueError("junctions requires --bam and/or --gtf")
     if hasattr(args, "min_intron") and args.min_intron > args.max_intron:

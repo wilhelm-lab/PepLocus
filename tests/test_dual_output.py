@@ -76,7 +76,7 @@ def test_default_nine_aa_rescue_keeps_cleavage_creating_substitution(
     summary = map_peptides(
         fasta, peptides, out, rescue_one_edit=True, threads=2, chunk_size=7, **options
     )
-    assert summary["stages"]["one_edit_rescue"]["minimum_length"] == 9
+    assert summary["stages"]["approximate_rescue"]["minimum_length"] == 9
     hits = [
         r
         for r in table(out / "rescue/mappings.tsv")
@@ -92,7 +92,8 @@ def test_default_nine_aa_rescue_keeps_cleavage_creating_substitution(
         for r in hits
     )
     assert (
-        summary["stages"]["one_edit_rescue"]["tryptic_results"]["rescued_peptides"] >= 1
+        summary["stages"]["approximate_rescue"]["tryptic_results"]["rescued_peptides"]
+        >= 1
     )
     per_peptide = {r["peptide"]: r for r in table(out / "peptides.tsv")}
     assert per_peptide["ACDEFQHI"]["rescue_status"] == "not_eligible_short"
@@ -121,7 +122,7 @@ def test_nontryptic_exact_match_prevents_rescue(tmp_path):
     summary = map_peptides(fasta, peptides, out, rescue_one_edit=True)
     assert summary["results"]["mapped_peptides"] == 1
     assert summary["tryptic_results"]["mapped_peptides"] == 0
-    assert summary["stages"]["one_edit_rescue"]["results"]["eligible_peptides"] == 0
+    assert summary["stages"]["approximate_rescue"]["results"]["eligible_peptides"] == 0
     assert not (out / "rescue").exists()
     assert table(out / "unmapped.tsv") == []
     assert table(out / "peptides.tsv")[0]["tryptic_status"] == "unmapped"

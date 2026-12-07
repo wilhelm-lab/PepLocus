@@ -13,7 +13,9 @@ class RescueStore(HitStore):
         eligible_ids,
         il_equivalent=True,
         enzyme="trypsin",
+        exact_mapped_ids=(),
     ):
+        self.exact_mapped_ids = set(exact_mapped_ids)
         self.enzyme = enzyme
         super().__init__(path, peptides, il_equivalent, rescue=True, enzyme=enzyme)
         self.unmapped_ids = tuple(unmapped_ids)
@@ -62,7 +64,19 @@ class RescueStore(HitStore):
             (results["tryptic_results"], tryptic),
         ]:
             values.update(
-                exact_unmapped_peptides=len(self.unmapped_ids),
+                target_peptides=len(self.unmapped_ids),
+                exact_unmapped_peptides=sum(
+                    pid not in self.exact_mapped_ids for pid in self.unmapped_ids
+                ),
+                exact_mapped_target_peptides=sum(
+                    pid in self.exact_mapped_ids for pid in self.unmapped_ids
+                ),
+                additional_mapped_peptides=sum(
+                    pid not in self.exact_mapped_ids for pid in subset
+                ),
+                exact_mapped_peptides_with_approximate_candidates=sum(
+                    pid in self.exact_mapped_ids for pid in subset
+                ),
                 eligible_peptides=len(self.eligible),
                 short_peptides_not_searched=len(self.unmapped_ids) - len(self.eligible),
                 rescued_peptides=len(subset),

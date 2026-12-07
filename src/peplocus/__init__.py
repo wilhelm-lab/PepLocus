@@ -1,6 +1,6 @@
 """PepLocus: peptide coordinates directly from genome assemblies."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 
 def map_peptides(assembly=None, peptides=None, out=None, **options):

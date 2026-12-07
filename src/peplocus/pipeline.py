@@ -311,7 +311,9 @@ def _map_peptides(args):
                         time.monotonic() - stage_start, 3
                     )
                 rescue_rows = {}
-                if args.rescue_one_edit or args.swap:
+                if (args.rescue_one_edit or args.swap) and not getattr(
+                    args, "exact_only", False
+                ):
                     from .rescue_pipeline import run_rescue
 
                     mapped_ids = store.mapped()
@@ -320,7 +322,15 @@ def _map_peptides(args):
                         index,
                         lengths,
                         peptides,
-                        (pid for pid in range(len(peptides)) if pid not in mapped_ids),
+                        (
+                            range(len(peptides))
+                            if getattr(args, "sensitive", False)
+                            else (
+                                pid
+                                for pid in range(len(peptides))
+                                if pid not in mapped_ids
+                            )
+                        ),
                         work,
                         junctions=junctions,
                         min_length=args.rescue_min_length,
@@ -335,6 +345,8 @@ def _map_peptides(args):
                         one_edit=args.rescue_one_edit,
                         swap=args.swap,
                         enzyme=args.enzyme,
+                        exact_mapped_ids=mapped_ids,
+                        sensitive=getattr(args, "sensitive", False),
                     )
                     stage = "approximate_rescue" if args.swap else "one_edit_rescue"
                     stages[stage] = rescue_summary
@@ -454,7 +466,7 @@ def _map_peptides(args):
         .get("rescued_peptides", 0)
     )
     LOG.info(
-        "Finished: %s/%s peptides have exact locations (%s tryptic); %s additional peptides have rescue candidates; %.1f s",
+        "Finished: %s/%s peptides have exact locations (%s compatible); %s peptides have approximate candidates; %.1f s",
         output_stats["mapped_peptides"],
         len(peptides),
         tryptic_output_stats["mapped_peptides"],

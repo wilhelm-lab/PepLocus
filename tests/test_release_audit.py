@@ -197,7 +197,7 @@ def test_api_alias_and_mandatory_il(tmp_path):
         rescue_one_edit=True,
         min_rescue_length=10,
     )
-    assert s["stages"]["one_edit_rescue"]["results"]["eligible_peptides"] == 0
+    assert s["stages"]["approximate_rescue"]["results"]["eligible_peptides"] == 0
     for kwargs in [
         {"min_rescue_length": 9, "rescue_min_length": 9},
         {"il_equivalent": False},

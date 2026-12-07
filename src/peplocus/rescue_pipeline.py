@@ -51,6 +51,8 @@ def run_rescue(
     one_edit=True,
     swap=False,
     enzyme="trypsin",
+    exact_mapped_ids=(),
+    sensitive=False,
 ):
     if not one_edit and not swap:
         raise ValueError("enable one-edit rescue, swap rescue, or both")
@@ -66,6 +68,7 @@ def run_rescue(
         name for name, enabled in [("one-edit", one_edit), ("swap", swap)] if enabled
     )
     unmapped_ids = tuple(unmapped_ids)
+    exact_mapped_ids = set(exact_mapped_ids)
     eligible = tuple(pid for pid in unmapped_ids if len(peptides[pid]) >= min_length)
     stats = Counter()
     timings = {}
@@ -76,11 +79,12 @@ def run_rescue(
         eligible,
         il_equivalent,
         enzyme=enzyme,
+        exact_mapped_ids=exact_mapped_ids,
     )
     try:
         if eligible:
             LOG.info(
-                "%s rescue: %s eligible exact-unmapped peptides (minimum length %s)",
+                "%s rescue: %s eligible target peptides (minimum length %s)",
                 label,
                 len(eligible),
                 min_length,
@@ -217,7 +221,9 @@ def run_rescue(
         "timings": timings,
         "elapsed_seconds": round(time.monotonic() - started, 3),
         "minimum_length": min_length,
-        "scope": "exact-unmapped queries only; all six frames plus bounded supplied splice paths; no novel approximate junction discovery",
+        "scope": ("all queries" if sensitive else "exact-unmapped queries only")
+        + "; all six frames plus bounded supplied splice paths; no novel approximate junction discovery",
+        "sensitive": sensitive,
         "enabled_operations": (
             ["substitution", "insertion", "deletion"] if one_edit else []
         )

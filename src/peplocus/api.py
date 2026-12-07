@@ -61,5 +61,9 @@ def map_peptides(assembly=None, peptides=None, out=None, *, threads=8, **options
         elif value is not None:
             argv.extend([flag, str(value)])
     args = root.parse_args(argv)
+    # Explicit Python booleans override true defaults as well as false defaults.
+    for key, value in values.items():
+        if isinstance(actions[key], argparse._StoreTrueAction):
+            setattr(args, key, value)
     validate_arguments(args)
     return args.func(args)

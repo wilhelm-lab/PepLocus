@@ -127,7 +127,10 @@ def test_cli_swap_both_algorithms_strands_frames_chunks(
     summary = json.loads((out / "summary.json").read_text())
     assert summary["stages"]["approximate_rescue"]["minimum_length"] == 9
     assert summary["stages"]["approximate_rescue"]["enabled_operations"] == [
-        "adjacent_transposition"
+        "substitution",
+        "insertion",
+        "deletion",
+        "adjacent_transposition",
     ]
 
 

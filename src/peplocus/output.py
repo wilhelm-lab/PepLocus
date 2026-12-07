@@ -386,9 +386,9 @@ class HitStore:
                     rescue_loci=rescue.get("rescue_loci", 0),
                     rescue_tryptic_loci=rescue.get("tryptic_loci", 0),
                     rescue_status=(
-                        "not_applicable_exact_match"
-                        if n
-                        else rescue.get("status", "not_searched")
+                        rescue["status"]
+                        if rescue
+                        else ("not_applicable_exact_match" if n else "not_searched")
                     ),
                     novel_search_limited=int(pid in limited),
                 )

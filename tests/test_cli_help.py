@@ -10,7 +10,7 @@ def mapping_parser():
 def test_default_help_and_error_usage_hide_tuning_without_removing_it(capsys):
     p = mapping_parser()
     ordinary = p.format_help()
-    assert "--assembly" in ordinary and "--rescue-one-edit" in ordinary
+    assert "--assembly" in ordinary and "--sensitive" in ordinary
     assert "--chunk-size" not in ordinary and "--max-intron" not in ordinary
     assert "--help-advanced" in ordinary
     assert (

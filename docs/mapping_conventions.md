@@ -1,4 +1,16 @@
-# Mapping conventions in PepLocus 0.7.0
+# Mapping conventions (PepLocus 0.8.0)
+
+## Exact and approximate searches
+
+The default search first completes all enabled exact stages, then applies both exactly-one-amino-acid edit and one adjacent-residue swap searches to exact-unmapped peptides. `--sensitive` applies both approximate searches to all peptides, including exact-mapped queries. The nine-residue approximate-search minimum applies in both modes; shorter queries can still have exact placements. I/L equivalence costs zero edits. A swap exchanges two distinct residues after I/L normalization. It is not a two-substitution search and is not combined with an additional edit.
+
+`all_mappings.bed`, `tryptic_mappings.bed` and root `mappings.tsv` always contain exact placements only. Approximate candidates remain under `rescue/`. Root `peptides.tsv` reports exact region counts and approximate region counts separately; their sum is not a count of distinct combined loci because regions may overlap. `unmapped.tsv` means no exact placement, even if approximate candidates exist. In sensitive mode exact-mapped queries can have a meaningful `rescue_status`. Rescue summary `additional_mapped_peptides` counts queries without an exact match; `rescued_peptides` counts all queries with approximate candidates and must not be interpreted as additional recovery.
+
+Sensitive mode expands sequence-compatible alternatives; it does not rank them or establish a variant or peptide identity. Enzyme-compatible rescue classification uses query sequence with reference flanks, annotating reference cleavage differences. Both unrestricted and enzyme-compatible outputs remain available. No approximate novel-junction discovery is performed. Supplied splice-path bounds still apply.
+
+`--exact-only` is an advanced control for isolated exact mapping. Legacy `--one-edit`/`--swap` aliases remain accepted but are redundant because both operations are now enabled by default. Direct Python `run_rescue` retains explicit operation arguments for developers.
+
+## Further conventions in PepLocus 0.7.0
 
 ## Annotation validation
 

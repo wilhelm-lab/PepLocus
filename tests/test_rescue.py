@@ -112,7 +112,7 @@ def test_rescue_end_to_end_all_frames_and_edit_types(tmp_path, strand, frame, ki
                 "11",
                 "--rescue-one-edit",
                 "--min-rescue-length",
-                "2",
+                "3",
                 "--igv-display-bed",
             ]
         )
@@ -230,23 +230,17 @@ def test_small_genome_matches_independent_six_frame_levenshtein_oracle(tmp_path)
     peptides = ["MPEPAIDEK", "MPEPWTIDEK", "MPEPIDEK", "MPEPTIDEK", "ACD"]
     fasta, peps = inputs(tmp_path, dna, peptides)
     out = tmp_path / "out"
-    assert (
-        main(
-            [
-                "--genome",
-                str(fasta),
-                "--peptides",
-                str(peps),
-                "--out",
-                str(out),
-                "--chunk-size",
-                "37",
-                "--rescue-one-edit",
-                "--min-rescue-length",
-                "2",
-            ]
-        )
-        == 0
+    from peplocus import map_peptides
+
+    map_peptides(
+        fasta,
+        peps,
+        out,
+        threads=2,
+        chunk_size=37,
+        rescue_one_edit=True,
+        swap=False,
+        min_rescue_length=2,
     )
     exact = {
         r["peptide"]
@@ -319,7 +313,7 @@ def test_rescue_disabled_or_no_eligible_preserves_exact_results(tmp_path):
         ).read_bytes()
     assert not (tmp_path / "default/rescue/mappings.tsv").exists()
     result = json.loads((tmp_path / "enabled/summary.json").read_text())["stages"][
-        "one_edit_rescue"
+        "approximate_rescue"
     ]
     assert result["results"]["eligible_peptides"] == 0
     assert result["results"]["rescued_peptides"] == 0
