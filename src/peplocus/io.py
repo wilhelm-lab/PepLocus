@@ -60,16 +60,72 @@ def normalize_peptide(text):
     return text
 
 
-def read_peptides(path, column=None, min_length=1):
-    """Read plain lists, FASTA, CSV, or TSV, preserving first occurrence order."""
+MZTAB_SECTIONS = ("MTD", "COM", "PRH", "PRT", "PEH", "PEP", "PSH", "PSM", "SMH", "SML")
+
+
+def read_lines(path):
     path = Path(path)
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8-sig", newline="") as handle:
-        lines = [
+        return [
             line
             for line in handle
             if line.strip() and not line.lstrip().startswith("#")
         ]
+
+
+def table_rows(lines):
+    """Rows of a delimited table, header first; mzTab PSM sections are tables too."""
+    if lines[0].split("\t", 1)[0] in MZTAB_SECTIONS and any(
+        line.startswith("PSH\t") for line in lines
+    ):
+        rows = [
+            line.rstrip("\r\n").split("\t")[1:]
+            for line in lines
+            if line.startswith(("PSH\t", "PSM\t"))
+        ]
+        if not rows[0] or "sequence" not in [c.strip().lower() for c in rows[0]]:
+            raise ValueError("mzTab PSM header lacks a sequence column")
+        return rows, "\t"
+    delimiter = "\t" if "\t" in lines[0] else "," if "," in lines[0] else None
+    rows = (
+        list(csv.reader(lines, delimiter=delimiter))
+        if delimiter
+        else [[line.strip()] for line in lines]
+    )
+    return rows, delimiter
+
+
+def peptide_index(rows, delimiter, column=None):
+    """Return the peptide column index and the data rows (header removed)."""
+    header = [c.strip().lower() for c in rows[0]]
+    if column is not None:
+        if column.lower() not in header:
+            raise ValueError(f"peptide column {column!r} is absent from {rows[0]!r}")
+        return header.index(column.lower()), rows[1:]
+    if any(
+        c in HEADERS
+        and (delimiter or not (rows[0][i].isupper() and set(rows[0][i]) <= AMINO_ACIDS))
+        for i, c in enumerate(header)
+    ):
+        # An uppercase plain-list PEPTIDE/PEPTIDES is a real amino-acid
+        # sequence, while lower/mixed-case labels denote a header.
+        # Prefer unmodified sequence columns even when a modified column
+        # appears first; explicit --peptide-column still takes precedence.
+        index = min(
+            (c == "modified sequence", i) for i, c in enumerate(header) if c in HEADERS
+        )[1]
+        return index, rows[1:]
+    if delimiter:
+        raise ValueError(
+            "multi-column input requires a recognised peptide header or --peptide-column"
+        )
+    return 0, rows
+
+
+def read_peptides(path, column=None, min_length=1):
+    """Read plain lists, FASTA, CSV, TSV or mzTab, preserving first occurrence order."""
+    lines = read_lines(path)
     if not lines:
         raise ValueError("peptide input is empty")
     values = []
@@ -85,44 +141,8 @@ def read_peptides(path, column=None, min_length=1):
         if sequence:
             values.append("".join(sequence))
     else:
-        delimiter = "\t" if "\t" in lines[0] else "," if "," in lines[0] else None
-        rows = (
-            list(csv.reader(lines, delimiter=delimiter))
-            if delimiter
-            else [[line.strip()] for line in lines]
-        )
-        header = [c.strip().lower() for c in rows[0]]
-        if column is not None:
-            if column.lower() not in header:
-                raise ValueError(
-                    f"peptide column {column!r} is absent from {rows[0]!r}"
-                )
-            index = header.index(column.lower())
-            rows = rows[1:]
-        elif any(
-            c in HEADERS
-            and (
-                delimiter
-                or not (rows[0][i].isupper() and set(rows[0][i]) <= AMINO_ACIDS)
-            )
-            for i, c in enumerate(header)
-        ):
-            # An uppercase plain-list PEPTIDE/PEPTIDES is a real amino-acid
-            # sequence, while lower/mixed-case labels denote a header.
-            # Prefer unmodified sequence columns even when a modified column
-            # appears first; explicit --peptide-column still takes precedence.
-            index = min(
-                (c == "modified sequence", i)
-                for i, c in enumerate(header)
-                if c in HEADERS
-            )[1]
-            rows = rows[1:]
-        elif delimiter:
-            raise ValueError(
-                "multi-column input requires a recognised peptide header or --peptide-column"
-            )
-        else:
-            index = 0
+        rows, delimiter = table_rows(lines)
+        index, rows = peptide_index(rows, delimiter, column)
         for number, row in enumerate(rows, 1):
             if len(row) <= index:
                 raise ValueError(f"missing peptide field in input row {number}")

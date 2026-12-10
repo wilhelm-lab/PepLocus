@@ -82,6 +82,7 @@ def _map_peptides(args):
         "unmapped.tsv",
         "junctions.tsv",
         "rescue",
+        "uncertain",
         "summary.json",
     ]
     legacy_products = [
@@ -103,6 +104,26 @@ def _map_peptides(args):
         len(peptides),
         input_stats["input_records"],
     )
+    uncertainty = None
+    if getattr(args, "residue_scores", None) or getattr(
+        args, "uncertain_positions", None
+    ):
+        from .uncertain import read_uncertainty
+
+        uncertainty = read_uncertainty(
+            args.peptides,
+            args.peptide_column,
+            args.residue_scores,
+            args.uncertain_positions,
+            args.min_residue_score,
+        )
+        input_stats["peptides_with_uncertain_residues"] = sum(
+            bool(uncertainty.get(p)) for p in peptides
+        )
+        LOG.info(
+            "Residue confidence: %s peptides have uncertain residues",
+            input_stats["peptides_with_uncertain_residues"],
+        )
     genome, index, lengths = prepare_reference(args.genome, out / ".cache")
     LOG.info("Assembly: %s sequences, %s bp", len(lengths), sum(lengths.values()))
     LOG.info("One search; all placements and a separately counted tryptic subset")
@@ -358,6 +379,33 @@ def _map_peptides(args):
                             row["peptide"]: row
                             for row in csv.DictReader(handle, delimiter="\t")
                         }
+                if uncertainty is not None:
+                    from .uncertain import run_uncertain
+
+                    stages["uncertain_residue_matching"] = run_uncertain(
+                        genome,
+                        index,
+                        lengths,
+                        peptides,
+                        uncertainty,
+                        work,
+                        exact_mapped_ids=store.mapped(),
+                        junctions=junctions,
+                        threads=args.threads,
+                        chunk_size=args.chunk_size,
+                        table=args.genetic_code,
+                        il_equivalent=args.il_equivalent,
+                        tolerance=args.uncertain_mass_tolerance,
+                        min_confident=args.min_confident_residues,
+                        min_anchor=args.min_anchor_residues,
+                        max_junctions=args.max_junctions,
+                        max_paths=args.max_paths_per_junction,
+                        sensitive=getattr(args, "sensitive", False),
+                        verify=not args.no_verify,
+                    )
+                    timings["uncertain_residue_matching_seconds"] = stages[
+                        "uncertain_residue_matching"
+                    ]["elapsed_seconds"]
                 stage_start = time.monotonic()
                 LOG.info(
                     "Writing results%s",

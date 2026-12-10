@@ -73,6 +73,13 @@ def nonnegative(text):
     return value
 
 
+def positive_float(text):
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError("must be a positive number")
+    return value
+
+
 def junction_options(parser):
     parser.add_argument(
         "--min-mapq",
@@ -196,7 +203,22 @@ def run_verify(args):
                     join_blocks(fasta, row["chrom"], row["strand"], blocks),
                     args.genetic_code,
                 )
-                if row.get("match_type") in {"one_edit", "adjacent_transposition"}:
+                if row.get("match_type") == "uncertain_residues":
+                    from .uncertain import align as align_uncertain, parse_positions
+
+                    fit = align_uncertain(
+                        row["peptide"],
+                        frozenset(
+                            parse_positions(
+                                row.get("uncertain_positions", ""), len(row["peptide"])
+                            )
+                        ),
+                        observed,
+                        float(row.get("mass_tolerance_da") or 0.02),
+                        args.il_equivalent,
+                    )
+                    valid = observed == row["matched_sequence"] and fit is not None
+                elif row.get("match_type") in {"one_edit", "adjacent_transposition"}:
                     align = (
                         adjacent_transposition
                         if row["match_type"] == "adjacent_transposition"
@@ -252,7 +274,7 @@ def parser(command=None):
         help="assembly FASTA (plain or gzip)",
     )
     mapping.add_argument(
-        "-p", "--peptides", required=True, help="peptide list, FASTA, CSV or TSV"
+        "-p", "--peptides", required=True, help="peptide list, FASTA, CSV, TSV or mzTab"
     )
     mapping.add_argument("--peptide-column", help="column name in CSV/TSV input")
     mapping.add_argument(
@@ -330,6 +352,44 @@ def parser(command=None):
         type=positive,
         default=9,
         help="minimum query length for either rescue method (default: 9)",
+    )
+    mapping.add_argument(
+        "--residue-scores",
+        nargs="?",
+        const="opt_ms_run[1]_aa_scores",
+        metavar="COLUMN",
+        help="column of comma-separated per-residue scores; residues below --min-residue-score are "
+        "uncertain (Casanovo mzTab: give the flag without a column)",
+    )
+    mapping.add_argument(
+        "--uncertain-positions",
+        metavar="COLUMN",
+        help="column of 1-based low-confidence positions, e.g. 3,4 or 3-5;9",
+    )
+    mapping.add_argument(
+        "--min-residue-score",
+        type=float,
+        default=0.5,
+        help="residues scored below this are uncertain (default: 0.5)",
+    )
+    mapping.add_argument(
+        "--uncertain-mass-tolerance",
+        type=positive_float,
+        default=0.02,
+        metavar="DA",
+        help="mass tolerance for residues replacing an uncertain run (default: 0.02 Da)",
+    )
+    mapping.add_argument(
+        "--min-confident-residues",
+        type=positive,
+        default=8,
+        help="confident residues required for uncertain-residue matching (default: 8)",
+    )
+    mapping.add_argument(
+        "--min-anchor-residues",
+        type=positive,
+        default=5,
+        help="length of the longest confident run required as anchor (default: 5)",
     )
     mapping.add_argument(
         "--igv-display-bed",
@@ -414,6 +474,8 @@ def parser(command=None):
         "sensitive",
         "enzyme",
         "discover_junctions",
+        "residue_scores",
+        "uncertain_positions",
     }
     mapping._advanced_actions = [
         action for action in mapping._actions if action.dest not in common
@@ -479,6 +541,14 @@ def validate_arguments(args):
         raise ValueError(
             "context-dependent stop codons are unsupported for --genetic-code; choose a table with unambiguous stop semantics"
         )
+    if getattr(args, "residue_scores", None) and getattr(
+        args, "uncertain_positions", None
+    ):
+        raise ValueError("use --residue-scores or --uncertain-positions, not both")
+    if getattr(args, "min_anchor_residues", 1) > getattr(
+        args, "min_confident_residues", 1
+    ):
+        raise ValueError("--min-anchor-residues cannot exceed --min-confident-residues")
     if getattr(args, "swap", False) and args.rescue_min_length < 3:
         raise ValueError("--swap requires --min-rescue-length of at least 3")
     if getattr(args, "rescue_min_length", 2) < 2:

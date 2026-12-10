@@ -24,13 +24,25 @@ Add a GTF/GFF annotation, an RNA-seq BAM, or both for splice-aware mapping:
 peplocus -a assembly.fa -p peptides.tsv -g models.gtf -b rnaseq.bam --out results
 ```
 
-Peptides can be a plain list, FASTA, CSV or TSV, including FragPipe output. The default is **8 workers**; change it with `--threads`.
+Peptides can be a plain list, FASTA, CSV, TSV or mzTab, including FragPipe and Casanovo output. The default is **8 workers**; change it with `--threads`.
 
 Exact mapping runs first. By default, peptides without an exact placement are searched for one amino-acid substitution, insertion, deletion or adjacent-residue swap. Approximate searches require **9 aa** by default (`--min-rescue-length`).
 
 Add `--sensitive` to search approximate placements for **all peptides**, including those with exact matches. This can increase runtime and ambiguity; exact and approximate tracks remain separate.
 
 Optional `--discover-junctions` searches canonical splice junctions (minimum **11 aa**, maximum intron **10 kb**). Discovery can be very slow for millions of unfiltered peptides in large genomes.
+
+### Uncertain residues (de novo sequencing)
+
+If the table says which residues are uncertain, PepLocus can place peptides by their confident part. Give a column of per-residue scores, or a column of low-confidence positions:
+
+```bash
+peplocus -a assembly.fa -p casanovo.mztab --residue-scores --out results            # Casanovo scores
+peplocus -a assembly.fa -p peptides.tsv --residue-scores aa_scores --out results     # any score column
+peplocus -a assembly.fa -p peptides.tsv --uncertain-positions uncertain --out results  # e.g. 3,4 or 3-5;9
+```
+
+Residues scored below `--min-residue-score` (default **0.5**) are uncertain. Confident stretches must match the genome exactly; each uncertain stretch may be replaced by genome residues of the same total mass (`--uncertain-mass-tolerance`, default **0.02 Da**). This covers reordered residues (VL/LV), same-mass combinations (N/GG, Q/AG) and several errors inside uncertain stretches. A peptide needs at least **8** confident residues, with a confident stretch of at least **5** (`--min-confident-residues`, `--min-anchor-residues`). As for approximate matching, only peptides without an exact match are searched unless `--sensitive` is given. Results, including the genome residues that replaced each uncertain stretch, are written to `uncertain/`.
 
 Use `--enzyme trypsin/p` to allow K/R cleavage before proline (for matching FragPipe digestion settings), or `--enzyme none` for unrestricted peptides such as Casanovo predictions. The default `trypsin` excludes cleavage before proline. Enzyme choice changes the compatible subset, not the all-mappings track.
 
@@ -40,6 +52,7 @@ Use `--enzyme trypsin/p` to allow K/R cleavage before proline (for matching Frag
 - `mappings.tsv`: placement details; `peptides.tsv`: per-peptide counts and status.
 - `unmapped.tsv`: peptides without an exact match; `summary.json`: counts and timings.
 - `rescue/`: separate approximate candidates when approximate candidates are found.
+- `uncertain/`: placements guided by residue confidence, with `peptides.tsv` giving each peptide's status.
 
 Rescue candidates are sequence-compatible possibilities, not confirmed variants. Splice mapping depends on the available evidence and search limits.
 
