@@ -1,4 +1,4 @@
-# Mapping conventions (PepLocus 0.8.0)
+# Mapping conventions (PepLocus 0.9.0)
 
 ## Exact and approximate searches
 
@@ -9,6 +9,14 @@ The default search first completes all enabled exact stages, then applies both e
 Sensitive mode expands sequence-compatible alternatives; it does not rank them or establish a variant or peptide identity. Enzyme-compatible rescue classification uses query sequence with reference flanks, annotating reference cleavage differences. Both unrestricted and enzyme-compatible outputs remain available. No approximate novel-junction discovery is performed. Supplied splice-path bounds still apply.
 
 `--exact-only` is an advanced control for isolated exact mapping. Legacy `--one-edit`/`--swap` aliases remain accepted but are redundant because both operations are now enabled by default. Direct Python `run_rescue` retains explicit operation arguments for developers.
+
+## Uncertain-residue matching (0.9.0)
+
+Enabled only when the peptide table carries residue confidence: `--residue-scores [COLUMN]` (comma-separated per-residue scores, one per residue of the normalized sequence; without a column, Casanovo's `opt_ms_run[1]_aa_scores`) or `--uncertain-positions COLUMN` (1-based positions or ranges, e.g. `3,4` or `3-5;9`). Residues scored below `--min-residue-score` (default 0.5) are uncertain. When a sequence occurs in several records, a residue is uncertain only if it is uncertain in every record. Empty or `null` fields mark no residue as uncertain. Plain lists and FASTA cannot carry confidence and are rejected for this mode; mzTab PSM sections are read as tables (`sequence` column).
+
+Uncertain residues split a query into confident and uncertain runs. Confident runs must match the translated assembly exactly (I/L equivalent). Each uncertain run is replaced by one or more translated residues whose summed monoisotopic residue mass equals that of the uncertain residues within `--uncertain-mass-tolerance` (default 0.02 Da). Modification masses are ignored in this comparison. Stops and unresolved codons are barriers. The longest confident run (the first one on ties) is the search anchor, so every placement contains it exactly. Queries need at least `--min-confident-residues` (default 8) confident residues and an anchor of at least `--min-anchor-residues` (default 5); others are reported as `too_uncertain`. Placements identical to the query are exact matches and are not repeated. Like approximate matching, only exact-unmapped queries are searched unless `--sensitive` is given. The search covers all six frames and bounded supplied splice paths, never novel junctions.
+
+Results are written to `uncertain/` (`mappings.tsv`, `all_mappings.bed`, `peptides.tsv`). `genome_fill` lists the translated residues replacing each uncertain run, in query order; `query_uncertain` lists the replaced query residues. Every placement is retranslated and realigned before writing, and `peplocus verify` accepts these rows. Placements are sequence-compatible and mass-compatible candidates, not confirmed corrections.
 
 ## Further conventions in PepLocus 0.7.0
 
