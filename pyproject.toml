@@ -23,9 +23,9 @@ dependencies = ["numpy>=1.23", "biopython>=1.80", "pyahocorasick>=2.0", "pysam>=
 test = ["pytest>=7"]
 
 [project.urls]
-Homepage = "https://github.com/qussai96/PepLocus"
-Source = "https://github.com/qussai96/PepLocus"
-Issues = "https://github.com/qussai96/PepLocus/issues"
+Homepage = "https://github.com/wilhelm-lab/PepLocus"
+Source = "https://github.com/wilhelm-lab/PepLocus"
+Issues = "https://github.com/wilhelm-lab/PepLocus/issues"
 
 [project.scripts]
 peplocus = "peplocus.cli:main"

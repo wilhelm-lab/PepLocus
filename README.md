@@ -2,7 +2,7 @@
 
 Map mass-spectrometry peptides directly to genome assemblies, including splice-junction peptides. I/L are always treated as equivalent.
 
-![PepLocus overview](https://raw.githubusercontent.com/qussai96/PepLocus/main/PepLocus.png)
+![PepLocus overview](https://raw.githubusercontent.com/wilhelm-lab/PepLocus/main/PepLocus.png)
 
 ## Install
 
@@ -74,4 +74,4 @@ For more options, run `peplocus -h`.
 
 Tests: `pip install ".[test]"`, then `python -m pytest -q tests` from a repository checkout.
 
-[Report an issue](https://github.com/qussai96/PepLocus/issues) · [MIT license](LICENSE)
+[Report an issue](https://github.com/wilhelm-lab/PepLocus/issues) · [MIT license](LICENSE)
