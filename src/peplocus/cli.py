@@ -270,8 +270,13 @@ def parser(command=None):
         "--genome",
         dest="genome",
         metavar="ASSEMBLY",
-        required=True,
-        help="assembly FASTA (plain or gzip)",
+        help="assembly FASTA (plain or gzip); required unless --proteins is given",
+    )
+    mapping.add_argument(
+        "--proteins",
+        metavar="FASTA",
+        help="protein FASTA (plain or gzip): also map peptides exactly to proteins; "
+        "without --assembly, map to proteins only",
     )
     mapping.add_argument(
         "-p", "--peptides", required=True, help="peptide list, FASTA, CSV, TSV or mzTab"
@@ -465,6 +470,7 @@ def parser(command=None):
         "version",
         "help_advanced",
         "genome",
+        "proteins",
         "peptides",
         "out",
         "gtf",
@@ -516,7 +522,25 @@ def utility_parser(command):
     return junction if command == "junctions" else verify
 
 
+GENOME_ONLY_OPTIONS = {
+    "gtf": "--gtf",
+    "bam": "--bam",
+    "junctions": "--junctions",
+    "discover_junctions": "--discover-junctions",
+    "sensitive": "--sensitive",
+    "residue_scores": "--residue-scores",
+    "uncertain_positions": "--uncertain-positions",
+}
+
+
 def validate_arguments(args):
+    if getattr(args, "command", None) == "map":
+        if not args.genome and not getattr(args, "proteins", None):
+            raise ValueError("give --assembly, --proteins or both")
+        if not args.genome:
+            used = [flag for dest, flag in GENOME_ONLY_OPTIONS.items() if getattr(args, dest, None)]
+            if used:
+                raise ValueError(", ".join(used) + " requires --assembly")
     if getattr(args, "sensitive", False) and getattr(args, "exact_only", False):
         raise ValueError("--sensitive cannot be combined with --exact-only")
     if args.command == "junctions" and not (args.bam or args.gtf):

@@ -18,8 +18,8 @@ def map_peptides(assembly=None, peptides=None, out=None, *, threads=8, **options
         if assembly is not None:
             raise ValueError("use assembly only; genome is a legacy alias")
         assembly = options.pop("genome")
-    if assembly is None or peptides is None or out is None:
-        raise ValueError("assembly, peptides and out are required")
+    if peptides is None or out is None or (assembly is None and not options.get("proteins")):
+        raise ValueError("peptides, out and assembly and/or proteins are required")
     from .cli import parser, validate_arguments
 
     root = parser()
@@ -40,7 +40,9 @@ def map_peptides(assembly=None, peptides=None, out=None, *, threads=8, **options
             "I/L equivalence is always enabled; il_equivalent must be True"
         )
     values = dict(options, threads=threads)
-    argv = ["--assembly", str(assembly), "--peptides", str(peptides), "--out", str(out)]
+    argv = ["--peptides", str(peptides), "--out", str(out)]
+    if assembly is not None:
+        argv = ["--assembly", str(assembly)] + argv
     for key, value in values.items():
         if key not in actions or key in {
             "help",

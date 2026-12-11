@@ -1,4 +1,4 @@
-# Mapping conventions (PepLocus 0.9.0)
+# Mapping conventions (PepLocus 1.0.0)
 
 ## Exact and approximate searches
 
@@ -17,6 +17,13 @@ Enabled only when the peptide table carries residue confidence: `--residue-score
 Uncertain residues split a query into confident and uncertain runs. Confident runs must match the translated assembly exactly (I/L equivalent). Each uncertain run is replaced by one or more translated residues whose summed monoisotopic residue mass equals that of the uncertain residues within `--uncertain-mass-tolerance` (default 0.02 Da). Modification masses are ignored in this comparison. Stops and unresolved codons are barriers. The longest confident run (the first one on ties) is the search anchor, so every placement contains it exactly. Queries need at least `--min-confident-residues` (default 8) confident residues and an anchor of at least `--min-anchor-residues` (default 5); others are reported as `too_uncertain`. Placements identical to the query are exact matches and are not repeated. Like approximate matching, only exact-unmapped queries are searched unless `--sensitive` is given. The search covers all six frames and bounded supplied splice paths, never novel junctions.
 
 Results are written to `uncertain/` (`mappings.tsv`, `all_mappings.bed`, `peptides.tsv`). `genome_fill` lists the translated residues replacing each uncertain run, in query order; `query_uncertain` lists the replaced query residues. Every placement is retranslated and realigned before writing, and `peplocus verify` accepts these rows. Placements are sequence-compatible and mass-compatible candidates, not confirmed corrections.
+
+## Protein mapping (1.0.0)
+
+- `--proteins FASTA` searches every peptide against every protein in one Aho-Corasick pass. Matching is exact, with I and L equivalent, and exhaustive: all proteins and all positions are reported. The protein identifier is the first word of the FASTA header; duplicate identifiers are kept and counted in `summary.json`.
+- Coordinates are 1-based and inclusive (`start`, `end`). `upstream_aa` and `downstream_aa` give the neighbouring residues (`-` at a protein end).
+- Cleavage context: `protein_n_terminus`, `initiator_methionine_removed` (start at position 2 after M), `tryptic` or `nontryptic` at the N-terminus; `protein_c_terminus` (protein end or stop), `tryptic` or `nontryptic` at the C-terminus. `--enzyme` decides whether a cut before proline counts; `none` makes every placement compatible.
+- Every placement is checked against the protein sequence before it is written. Without `--assembly`, only protein mapping runs and genome options are rejected.
 
 ## Further conventions in PepLocus 0.7.0
 

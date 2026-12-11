@@ -47,7 +47,7 @@ def map_peptides(args):
     from .cli import validate_arguments
 
     validate_arguments(args)
-    for name in ("genome", "peptides", "gtf", "bam", "junctions"):
+    for name in ("genome", "proteins", "peptides", "gtf", "bam", "junctions"):
         value = getattr(args, name, None)
         if value and not Path(value).is_file():
             raise ValueError(f"input {name} is not a readable file: {value}")
@@ -68,6 +68,68 @@ def map_peptides(args):
         lock.unlink(missing_ok=True)
 
 
+def _run_metadata(args, paths):
+    return {
+        "peplocus_version": __version__,
+        "finished_utc": datetime.now(timezone.utc).isoformat(),
+        "python_version": platform.python_version(),
+        "dependencies": {
+            name: version(name)
+            for name in ("numpy", "biopython", "pysam", "pyahocorasick")
+        },
+        "parameters": {k: v for k, v in vars(args).items() if k != "func"},
+        "inputs": {
+            str(Path(p).resolve()): {
+                "size": Path(p).stat().st_size,
+                "mtime_ns": Path(p).stat().st_mtime_ns,
+            }
+            for p in paths
+            if p
+        },
+    }
+
+
+def _map_proteins_only(args, peptides, input_stats, out, started):
+    """Protein-only run: no assembly, exact protein placements only."""
+    from .proteins import map_to_proteins
+
+    with tempfile.TemporaryDirectory(prefix=".work-", dir=out) as work:
+        work = Path(work)
+        result = map_to_proteins(
+            peptides,
+            args.proteins,
+            work / "proteins",
+            threads=args.threads,
+            enzyme=args.enzyme,
+        )
+        summary = _run_metadata(args, (args.proteins, args.peptides))
+        summary.update(
+            {
+                "mode": "proteins_only",
+                "peptides": input_stats,
+                "stages": {"proteins": result},
+                "results": {
+                    "mapped_peptides": result["mapped_peptides"],
+                    "unmapped_peptides": result["unmapped_peptides"],
+                    "placements": result["placements"],
+                },
+                "timings": {"protein_mapping_seconds": result["elapsed_seconds"]},
+                "elapsed_seconds": round(time.monotonic() - started, 3),
+            }
+        )
+        (work / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        # summary.json is the completion marker and is published last.
+        (work / "proteins").replace(out / "proteins")
+        (work / "summary.json").replace(out / "summary.json")
+    LOG.info(
+        "Finished: %s/%s peptides map to proteins; %.1f s",
+        result["mapped_peptides"],
+        len(peptides),
+        summary["elapsed_seconds"],
+    )
+    return summary
+
+
 def _map_peptides(args):
     args.il_equivalent = True
     started = time.monotonic()
@@ -83,6 +145,7 @@ def _map_peptides(args):
         "junctions.tsv",
         "rescue",
         "uncertain",
+        "proteins",
         "summary.json",
     ]
     legacy_products = [
@@ -124,6 +187,8 @@ def _map_peptides(args):
             "Residue confidence: %s peptides have uncertain residues",
             input_stats["peptides_with_uncertain_residues"],
         )
+    if not args.genome:
+        return _map_proteins_only(args, peptides, input_stats, out, started)
     genome, index, lengths = prepare_reference(args.genome, out / ".cache")
     LOG.info("Assembly: %s sequences, %s bp", len(lengths), sum(lengths.values()))
     LOG.info("One search; all placements and a separately counted tryptic subset")
@@ -406,6 +471,20 @@ def _map_peptides(args):
                     timings["uncertain_residue_matching_seconds"] = stages[
                         "uncertain_residue_matching"
                     ]["elapsed_seconds"]
+                if getattr(args, "proteins", None):
+                    from .proteins import map_to_proteins
+
+                    stages["proteins"] = map_to_proteins(
+                        peptides,
+                        args.proteins,
+                        work / "proteins",
+                        threads=args.threads,
+                        enzyme=args.enzyme,
+                        automaton=automaton,
+                    )
+                    timings["protein_mapping_seconds"] = stages["proteins"][
+                        "elapsed_seconds"
+                    ]
                 stage_start = time.monotonic()
                 LOG.info(
                     "Writing results%s",
@@ -444,6 +523,7 @@ def _map_peptides(args):
                     }
                     for p in (
                         args.genome,
+                        getattr(args, "proteins", None),
                         args.peptides,
                         args.bam,
                         args.junctions,
