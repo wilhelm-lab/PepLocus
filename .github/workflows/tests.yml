@@ -2,10 +2,16 @@ name: Tests
 on: [push, pull_request]
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python: ['3.9', '3.12']
+        include:
+          # Python 3.9 is no longer built for Ubuntu 26.04 (ubuntu-latest); keep testing it on 24.04
+          - python: '3.9'
+            os: ubuntu-24.04
+          - python: '3.12'
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
