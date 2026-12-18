@@ -1,4 +1,4 @@
-# Mapping conventions (PepLocus 1.0.0)
+# Mapping conventions (PepLocus 1.0.1)
 
 ## Exact and approximate searches
 
