@@ -2,7 +2,7 @@
 
 Map mass-spectrometry peptides directly to genome assemblies, including splice-junction peptides. I/L are always treated as equivalent.
 
-![PepLocus overview](https://raw.githubusercontent.com/wilhelm-lab/PepLocus/main/PepLocus.png)
+<img src="https://raw.githubusercontent.com/wilhelm-lab/PepLocus/main/PepLocus.png" alt="PepLocus overview" width="450">
 
 ## Install
 
