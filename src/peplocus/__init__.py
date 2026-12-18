@@ -10,4 +10,11 @@ def map_peptides(assembly=None, peptides=None, out=None, **options):
     return run(assembly, peptides, out, **options)
 
 
-__all__ = ["__version__", "map_peptides"]
+def merge_results(parts, out):
+    """Combine the output directories of all ``chunk="I/N"`` runs; return summary dict."""
+    from .chunks import merge_results as run
+
+    return run(parts, out)
+
+
+__all__ = ["__version__", "map_peptides", "merge_results"]

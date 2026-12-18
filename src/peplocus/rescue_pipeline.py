@@ -53,6 +53,7 @@ def run_rescue(
     enzyme="trypsin",
     exact_mapped_ids=(),
     sensitive=False,
+    longest=None,
 ):
     if not one_edit and not swap:
         raise ValueError("enable one-edit rescue, swap rescue, or both")
@@ -172,7 +173,7 @@ def run_rescue(
                     for path in splice_paths(
                         junctions,
                         lengths,
-                        3 * (max_length + 1) + 6,
+                        3 * ((longest or max_length) + 1) + 6,
                         max_junctions,
                         max_paths,
                         path_stats,

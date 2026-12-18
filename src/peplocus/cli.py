@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import logging
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -77,6 +78,30 @@ def positive_float(text):
     value = float(text)
     if not value > 0:
         raise argparse.ArgumentTypeError("must be a positive number")
+    return value
+
+
+def chunk_option(text):
+    """'3/10' -> (3, 10)."""
+    try:
+        index, total = map(int, text.split("/"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected INDEX/TOTAL, e.g. 3/10") from None
+    if not 1 <= index <= total:
+        raise argparse.ArgumentTypeError("INDEX must lie between 1 and TOTAL")
+    return index, total
+
+
+def memory_option(text):
+    """'8G', '500M' or '8' (GB) -> GB."""
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([MGT]?)B?\s*", text, re.IGNORECASE)
+    value = (
+        float(match[1]) * {"M": 1 / 1024, "": 1, "G": 1, "T": 1024}[match[2].upper()]
+        if match
+        else 0
+    )
+    if not value:
+        raise argparse.ArgumentTypeError("expected a memory size such as 8G or 500M")
     return value
 
 
@@ -247,7 +272,7 @@ def run_verify(args):
 
 
 def parser(command=None):
-    if command in {"junctions", "verify"}:
+    if command in {"junctions", "verify", "merge"}:
         return utility_parser(command)
     mapping = _HelpParser(
         prog="peplocus",
@@ -298,6 +323,20 @@ def parser(command=None):
     mapping.add_argument("--junctions", help="optional reusable PepLocus junction TSV")
     mapping.add_argument(
         "--threads", type=positive, default=8, help="worker processes (default: 8)"
+    )
+    mapping.add_argument(
+        "--max-memory",
+        type=memory_option,
+        metavar="SIZE",
+        help="split the peptide list so that estimated peak memory stays below SIZE, e.g. 8G; "
+        "the parts run one after another and are merged",
+    )
+    mapping.add_argument(
+        "--chunk",
+        type=chunk_option,
+        metavar="I/N",
+        help="map only part I of N of the peptide list, e.g. 3/10, for parallel jobs; "
+        "combine the parts with: peplocus merge --out OUT PART [PART ...]",
     )
     mapping.add_argument(
         "--chunk-size",
@@ -482,6 +521,8 @@ def parser(command=None):
         "discover_junctions",
         "residue_scores",
         "uncertain_positions",
+        "max_memory",
+        "chunk",
     }
     mapping._advanced_actions = [
         action for action in mapping._actions if action.dest not in common
@@ -496,8 +537,29 @@ def parser(command=None):
     return mapping
 
 
+def run_merge(args):
+    from .chunks import merge_results
+
+    merge_results(args.parts, args.out)
+
+
 def utility_parser(command):
-    """Legacy utilities, kept for existing scripts; mapping needs no subcommand."""
+    """Utilities beside mapping, which needs no subcommand."""
+    if command == "merge":
+        merge = argparse.ArgumentParser(
+            prog="peplocus merge",
+            description="Combine the results of all --chunk I/N runs of one peptide list.",
+        )
+        merge.add_argument(
+            "--out",
+            required=True,
+            help="output directory without existing PepLocus results",
+        )
+        merge.add_argument(
+            "parts", nargs="+", metavar="PART", help="output directories of the chunks"
+        )
+        merge.set_defaults(func=run_merge, command="merge")
+        return merge
     junction = argparse.ArgumentParser(prog="peplocus junctions")
     junction.add_argument(
         "-a", "--assembly", "--genome", dest="genome", metavar="ASSEMBLY", required=True
@@ -541,6 +603,8 @@ def validate_arguments(args):
             used = [flag for dest, flag in GENOME_ONLY_OPTIONS.items() if getattr(args, dest, None)]
             if used:
                 raise ValueError(", ".join(used) + " requires --assembly")
+    if getattr(args, "max_memory", None) and getattr(args, "chunk", None):
+        raise ValueError("use --max-memory or --chunk, not both")
     if getattr(args, "sensitive", False) and getattr(args, "exact_only", False):
         raise ValueError("--sensitive cannot be combined with --exact-only")
     if args.command == "junctions" and not (args.bam or args.gtf):
@@ -581,7 +645,7 @@ def validate_arguments(args):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    command = argv.pop(0) if argv[:1] and argv[0] in {"junctions", "verify"} else None
+    command = argv.pop(0) if argv[:1] and argv[0] in {"junctions", "verify", "merge"} else None
     root = parser(command)
     args = root.parse_args(argv)
     logging.basicConfig(

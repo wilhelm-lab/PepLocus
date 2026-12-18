@@ -57,6 +57,25 @@ Protein mapping is exact and exhaustive: every protein and every position is rep
 
 Use `--enzyme trypsin/p` to allow K/R cleavage before proline (for matching FragPipe digestion settings), or `--enzyme none` for unrestricted peptides such as Casanovo predictions. The default `trypsin` excludes cleavage before proline. Enzyme choice changes the compatible subset, not the all-mappings track.
 
+### Large peptide lists
+
+Peptides are searched independently, so a list can be split and merged into the same output files as a single run. (Only approximate or uncertain placements across junctions that reach `--max-paths-per-junction` could differ.) To limit memory on one machine, give a limit; the parts run one after another and are merged:
+
+```bash
+peplocus -a assembly.fa -p peptides.tsv --max-memory 8G --out results
+```
+
+PepLocus chooses the number of parts from a cautious estimate based on list size, genome size and `--threads`. The limit is a target, not a guarantee. Fewer threads need less memory.
+
+To use several machines, map one part per job and merge them, for example as a SLURM array:
+
+```bash
+peplocus -a assembly.fa -p peptides.tsv --chunk $SLURM_ARRAY_TASK_ID/10 --out part_$SLURM_ARRAY_TASK_ID  # jobs 1-10
+peplocus merge --out results part_*                                                                      # afterwards
+```
+
+All parts need the same peptide file, inputs and settings; `merge` refuses incomplete or mixed sets. With a BAM, extract the junctions once and give them to every part with `--junctions`: `peplocus junctions -a assembly.fa -b rnaseq.bam -g models.gtf --out junctions.tsv`.
+
 ## Outputs
 
 - `all_mappings.bed` and `tryptic_mappings.bed`: all exact placements and their tryptic-compatible subset, in BED12 format.

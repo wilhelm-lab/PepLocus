@@ -486,6 +486,7 @@ def run_uncertain(
     max_paths=1000,
     sensitive=False,
     verify=True,
+    longest_span=None,
 ):
     started = time.monotonic()
     directory = Path(directory) / "uncertain"
@@ -586,7 +587,7 @@ def run_uncertain(
                 for path in splice_paths(
                     junctions,
                     lengths,
-                    3 * (max_span + 1) + 6,
+                    3 * ((longest_span or max_span) + 1) + 6,
                     max_junctions,
                     max_paths,
                     path_stats,

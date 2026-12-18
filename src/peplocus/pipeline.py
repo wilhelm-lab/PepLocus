@@ -2,6 +2,7 @@
 
 from collections import Counter, deque
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import csv
@@ -20,12 +21,32 @@ import pysam
 from . import __version__
 from .annotation import read_annotation
 from .discovery import discover
-from .io import prepare_reference, read_peptides
+from .io import prepare_reference
 from .junctions import extract_bam, read_junctions, splice_paths, write_junctions
 from .output import HitStore
 from .search import chunk_tasks, init_worker, make_automaton, search_chunk, search_path
 
 LOG = logging.getLogger("peplocus")
+
+PRODUCTS = [
+    "all_mappings.bed",
+    "tryptic_mappings.bed",
+    "mappings.igv_display.bed",
+    "mappings.tsv",
+    "peptides.tsv",
+    "unmapped.tsv",
+    "junctions.tsv",
+    "rescue",
+    "uncertain",
+    "proteins",
+    "summary.json",
+]
+LEGACY_PRODUCTS = [
+    "mappings.bed",
+    "rescue_mappings.bed",
+    "rescue_mappings.tsv",
+    "rescue_summary.json",
+]
 
 
 def bounded_results(executor, tasks, workers):
@@ -42,16 +63,10 @@ def bounded_results(executor, tasks, workers):
             pending.append(executor.submit(search_chunk, task))
 
 
-def map_peptides(args):
+@contextmanager
+def locked_output(path):
     """Prevent concurrent writers from corrupting one output directory."""
-    from .cli import validate_arguments
-
-    validate_arguments(args)
-    for name in ("genome", "proteins", "peptides", "gtf", "bam", "junctions"):
-        value = getattr(args, name, None)
-        if value and not Path(value).is_file():
-            raise ValueError(f"input {name} is not a readable file: {value}")
-    out = Path(args.out).resolve()
+    out = Path(path).resolve()
     out.mkdir(parents=True, exist_ok=True)
     lock = out / ".peplocus.lock"
     try:
@@ -63,9 +78,39 @@ def map_peptides(args):
     try:
         with handle:
             handle.write(f"pid={os.getpid()}\n")
-        return _map_peptides(args)
+        yield out
     finally:
         lock.unlink(missing_ok=True)
+
+
+def require_empty_output(out):
+    if any((out / name).exists() for name in PRODUCTS + LEGACY_PRODUCTS):
+        raise ValueError(
+            f"output directory already contains PepLocus results: {out}; choose a new --out directory"
+        )
+
+
+def publish(work, out):
+    """Move finished files into place; summary.json is the completion marker and goes last."""
+    for name in PRODUCTS:
+        if (work / name).exists():
+            (work / name).replace(out / name)
+
+
+def map_peptides(args):
+    from .cli import validate_arguments
+
+    validate_arguments(args)
+    for name in ("genome", "proteins", "peptides", "gtf", "bam", "junctions"):
+        value = getattr(args, name, None)
+        if value and not Path(value).is_file():
+            raise ValueError(f"input {name} is not a readable file: {value}")
+    with locked_output(args.out):
+        if getattr(args, "max_memory", None):
+            from .chunks import map_within_memory
+
+            return map_within_memory(args)
+        return _map_peptides(args)
 
 
 def _run_metadata(args, paths):
@@ -89,10 +134,11 @@ def _run_metadata(args, paths):
     }
 
 
-def _map_proteins_only(args, peptides, input_stats, out, started):
+def _map_proteins_only(args, loaded, out, started):
     """Protein-only run: no assembly, exact protein placements only."""
     from .proteins import map_to_proteins
 
+    peptides, input_stats = loaded.peptides, loaded.stats
     with tempfile.TemporaryDirectory(prefix=".work-", dir=out) as work:
         work = Path(work)
         result = map_to_proteins(
@@ -101,6 +147,7 @@ def _map_proteins_only(args, peptides, input_stats, out, started):
             work / "proteins",
             threads=args.threads,
             enzyme=args.enzyme,
+            record_order=loaded.chunk is not None,
         )
         summary = _run_metadata(args, (args.proteins, args.peptides))
         summary.update(
@@ -117,10 +164,10 @@ def _map_proteins_only(args, peptides, input_stats, out, started):
                 "elapsed_seconds": round(time.monotonic() - started, 3),
             }
         )
+        if loaded.chunk:
+            summary["chunk"] = loaded.chunk
         (work / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-        # summary.json is the completion marker and is published last.
-        (work / "proteins").replace(out / "proteins")
-        (work / "summary.json").replace(out / "summary.json")
+        publish(work, out)
     LOG.info(
         "Finished: %s/%s peptides map to proteins; %.1f s",
         result["mapped_peptides"],
@@ -130,74 +177,43 @@ def _map_proteins_only(args, peptides, input_stats, out, started):
     return summary
 
 
-def _map_peptides(args):
+def _map_peptides(args, loaded=None, evidence=None, cache=None):
+    """Map one peptide list, or one chunk of it.
+
+    ``loaded`` (chunks.Loaded), ``evidence`` (annotation and BAM junctions with their
+    statistics) and ``cache`` (reference index directory) let chunks share work.
+    """
+    from .chunks import load_peptides
+
     args.il_equivalent = True
     started = time.monotonic()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    products = [
-        "all_mappings.bed",
-        "tryptic_mappings.bed",
-        "mappings.igv_display.bed",
-        "mappings.tsv",
-        "peptides.tsv",
-        "unmapped.tsv",
-        "junctions.tsv",
-        "rescue",
-        "uncertain",
-        "proteins",
-        "summary.json",
-    ]
-    legacy_products = [
-        "mappings.bed",
-        "rescue_mappings.bed",
-        "rescue_mappings.tsv",
-        "rescue_summary.json",
-    ]
-    if any((out / name).exists() for name in products + legacy_products):
-        raise ValueError(
-            f"output directory already contains PepLocus results: {out}; choose a new --out directory"
-        )
+    require_empty_output(out)
     timings = {}
-    peptides, input_stats = read_peptides(
-        args.peptides, args.peptide_column, args.min_length
+    if loaded is None:
+        loaded = load_peptides(args)
+    peptides, input_stats, uncertainty = (
+        loaded.peptides,
+        loaded.stats,
+        loaded.uncertainty,
     )
-    LOG.info(
-        "Loaded %s unique peptides (%s records)",
-        len(peptides),
-        input_stats["input_records"],
-    )
-    uncertainty = None
-    if getattr(args, "residue_scores", None) or getattr(
-        args, "uncertain_positions", None
-    ):
-        from .uncertain import read_uncertainty
-
-        uncertainty = read_uncertainty(
-            args.peptides,
-            args.peptide_column,
-            args.residue_scores,
-            args.uncertain_positions,
-            args.min_residue_score,
-        )
-        input_stats["peptides_with_uncertain_residues"] = sum(
-            bool(uncertainty.get(p)) for p in peptides
-        )
-        LOG.info(
-            "Residue confidence: %s peptides have uncertain residues",
-            input_stats["peptides_with_uncertain_residues"],
-        )
+    evidence = evidence or {}
     if not args.genome:
-        return _map_proteins_only(args, peptides, input_stats, out, started)
-    genome, index, lengths = prepare_reference(args.genome, out / ".cache")
+        return _map_proteins_only(args, loaded, out, started)
+    genome, index, lengths = prepare_reference(args.genome, cache or out / ".cache")
     LOG.info("Assembly: %s sequences, %s bp", len(lengths), sum(lengths.values()))
     LOG.info("One search; all placements and a separately counted tryptic subset")
-    max_length = max(map(len, peptides))
+    # Splice-path enumeration depends on the longest peptide, so a chunk uses the
+    # longest peptide of the complete list and follows the same capped paths.
+    max_length = loaded.longest or max(map(len, peptides))
     automaton = make_automaton(peptides, args.il_equivalent)
     limited = set()
     stages = {}
     annotation_junctions = []
-    if args.gtf:
+    if args.gtf and "annotation" in evidence:
+        annotation_junctions, stages["annotation"] = evidence["annotation"]
+    elif args.gtf:
         stage_start = time.monotonic()
         with pysam.FastaFile(genome, filepath_index=index) as fasta:
             annotation_junctions, annotation_stats = read_annotation(
@@ -263,7 +279,10 @@ def _map_peptides(args):
             )
             with pysam.FastaFile(genome, filepath_index=index) as fasta:
                 junctions = []
-                if args.bam:
+                if args.bam and "bam" in evidence:
+                    junctions, stages["bam"] = evidence["bam"]
+                    junctions = list(junctions)
+                elif args.bam:
                     stage_start = time.monotonic()
                     LOG.info(
                         "Extracting splice junctions from BAM (no BAM index required)"
@@ -433,6 +452,7 @@ def _map_peptides(args):
                         enzyme=args.enzyme,
                         exact_mapped_ids=mapped_ids,
                         sensitive=getattr(args, "sensitive", False),
+                        longest=loaded.longest,
                     )
                     stage = "approximate_rescue" if args.swap else "one_edit_rescue"
                     stages[stage] = rescue_summary
@@ -467,6 +487,7 @@ def _map_peptides(args):
                         max_paths=args.max_paths_per_junction,
                         sensitive=getattr(args, "sensitive", False),
                         verify=not args.no_verify,
+                        longest_span=loaded.longest_span,
                     )
                     timings["uncertain_residue_matching_seconds"] = stages[
                         "uncertain_residue_matching"
@@ -481,6 +502,7 @@ def _map_peptides(args):
                         threads=args.threads,
                         enzyme=args.enzyme,
                         automaton=automaton,
+                        record_order=loaded.chunk is not None,
                     )
                     timings["protein_mapping_seconds"] = stages["proteins"][
                         "elapsed_seconds"
@@ -578,13 +600,12 @@ def _map_peptides(args):
                 "timings": timings,
                 "elapsed_seconds": round(time.monotonic() - started, 3),
             }
+            if loaded.chunk:
+                summary["chunk"] = loaded.chunk
             (work / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
             store.close()
             store = None
-            # summary.json is the completion marker and is published last.
-            for name in products:
-                if (work / name).exists():
-                    (work / name).replace(out / name)
+            publish(work, out)
         finally:
             if store is not None:
                 store.close()

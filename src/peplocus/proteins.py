@@ -8,6 +8,7 @@ against the protein sequence before it is written.
 
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 import csv
 import gzip
 import logging
@@ -150,8 +151,20 @@ def _ordered(executor, tasks, workers):
             pending.append(executor.submit(_search, task))
 
 
-def map_to_proteins(peptides, protein_fasta, out, threads=8, enzyme="trypsin", automaton=None):
-    """Write proteins/mappings.tsv, peptides.tsv and unmapped.tsv under ``out``."""
+def map_to_proteins(
+    peptides,
+    protein_fasta,
+    out,
+    threads=8,
+    enzyme="trypsin",
+    automaton=None,
+    record_order=False,
+):
+    """Write proteins/mappings.tsv, peptides.tsv and unmapped.tsv under ``out``.
+
+    ``record_order`` also writes entry_numbers.txt, the database position of the protein
+    in each mappings.tsv row (identifiers may repeat); merging chunks needs it.
+    """
     started = time.monotonic()
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -168,7 +181,13 @@ def map_to_proteins(peptides, protein_fasta, out, threads=8, enzyme="trypsin", a
     stage = time.monotonic()
     found = {}
     compatible_count = {}
-    with (out / "mappings.tsv").open("w", newline="") as handle:
+    with ExitStack() as stack:
+        handle = stack.enter_context((out / "mappings.tsv").open("w", newline=""))
+        numbers = (
+            stack.enter_context((out / "entry_numbers.txt").open("w"))
+            if record_order
+            else None
+        )
         writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
         writer.writerow(MAPPING_FIELDS)
 
@@ -177,6 +196,8 @@ def map_to_proteins(peptides, protein_fasta, out, threads=8, enzyme="trypsin", a
                 writer.writerow(
                     (peptides[pid], names[index], start + 1, stop, matched, up, down, n, c, ok)
                 )
+                if numbers:
+                    numbers.write(f"{index}\n")
                 found.setdefault(pid, []).append(index)
                 if ok:
                     compatible_count[pid] = compatible_count.get(pid, 0) + 1
